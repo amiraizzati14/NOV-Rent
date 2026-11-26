@@ -1,8 +1,9 @@
-
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-class StatusPembayaranScreen extends StatelessWidget {
+class StatusPembayaranScreen extends StatefulWidget {
+  final String? orderId;
   final String bookingCode;
   final String carName;
   final String carCategory;
@@ -25,6 +26,7 @@ class StatusPembayaranScreen extends StatelessWidget {
 
   const StatusPembayaranScreen({
     super.key,
+    this.orderId,
     required this.bookingCode,
     required this.carName,
     required this.carCategory,
@@ -46,11 +48,132 @@ class StatusPembayaranScreen extends StatelessWidget {
     this.onHome,
   });
 
+  @override
+  State<StatusPembayaranScreen> createState() => _StatusPembayaranScreenState();
+}
+
+class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
   static const Color blue = Color(0xFF005BCB);
   static const Color background = Color(0xFFF9F8FE);
   static const Color orange = Color(0xFFD46B08);
   static const Color ink = Color(0xFF202126);
   static const Color muted = Color(0xFF74798D);
+
+  Map<String, dynamic>? _paymentData;
+  String? _customerName;
+  bool _isLoadingProof = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPaymentFromFirebase();
+  }
+
+  Future<void> _loadPaymentFromFirebase() async {
+    try {
+      final firestore = FirebaseFirestore.instance;
+      final cleanCode = widget.bookingCode.replaceFirst('#', '').trim();
+
+      QuerySnapshot paymentSnap;
+      if (widget.orderId != null && widget.orderId!.isNotEmpty) {
+        paymentSnap = await firestore
+            .collection('payments')
+            .where('orderId', isEqualTo: widget.orderId)
+            .limit(1)
+            .get();
+      } else {
+        paymentSnap = await firestore
+            .collection('payments')
+            .where('orderNumber', isEqualTo: cleanCode)
+            .limit(1)
+            .get();
+      }
+
+      Map<String, dynamic>? foundPayment;
+      if (paymentSnap.docs.isNotEmpty) {
+        final raw = paymentSnap.docs.first.data();
+        if (raw is Map<String, dynamic>) {
+          foundPayment = raw;
+        } else if (raw is Map) {
+          foundPayment = Map<String, dynamic>.from(raw);
+        }
+      }
+
+      String? foundUserName;
+      if ((widget.senderName.isEmpty || widget.senderName == '-') &&
+          cleanCode.isNotEmpty) {
+        final orderSnap = await firestore
+            .collection('orders')
+            .where('orderNumber', isEqualTo: cleanCode)
+            .limit(1)
+            .get();
+        if (orderSnap.docs.isNotEmpty) {
+          final rawOrder = orderSnap.docs.first.data();
+          if (rawOrder is Map) {
+            foundUserName = rawOrder['userName']?.toString();
+          }
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _paymentData = foundPayment;
+          _customerName = foundUserName;
+          _isLoadingProof = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('Gagal mengambil data bukti transfer: $e');
+      if (mounted) {
+        setState(() => _isLoadingProof = false);
+      }
+    }
+  }
+
+  String _formatTimestamp(dynamic rawTs) {
+    if (rawTs is! Timestamp) return '-';
+    final dt = rawTs.toDate();
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
+    ];
+    final day = dt.day.toString().padLeft(2, '0');
+    final month = months[dt.month - 1];
+    final hour = dt.hour.toString().padLeft(2, '0');
+    final minute = dt.minute.toString().padLeft(2, '0');
+    return '$day $month ${dt.year} • $hour:$minute WIB';
+  }
+
+  String get _resolvedProofUrl {
+    if (widget.proofImageUrl != null && widget.proofImageUrl!.isNotEmpty) {
+      return widget.proofImageUrl!;
+    }
+    return _paymentData?['proofImageUrl']?.toString() ?? '';
+  }
+
+  String get _resolvedSenderName {
+    if (widget.senderName.isNotEmpty && widget.senderName != '-') {
+      return widget.senderName;
+    }
+    if (_customerName != null && _customerName!.isNotEmpty) {
+      return _customerName!;
+    }
+    return _paymentData?['accountHolder']?.toString() ?? '-';
+  }
+
+  String get _resolvedBank {
+    if (widget.senderBank.isNotEmpty && widget.senderBank != '-') {
+      return widget.senderBank;
+    }
+    return _paymentData?['bankName']?.toString() ?? '-';
+  }
+
+  String get _resolvedTransferTime {
+    if (widget.transferTime.isNotEmpty && widget.transferTime != '-') {
+      return widget.transferTime;
+    }
+    return _formatTimestamp(_paymentData?['createdAt']);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,13 +195,13 @@ class StatusPembayaranScreen extends StatelessWidget {
           icon: const Icon(Icons.arrow_back, color: ink),
           onPressed: () => Navigator.pop(context),
         ),
-        actions: [
+        actions: const [
           Padding(
-            padding: const EdgeInsets.only(right: 16),
+            padding: EdgeInsets.only(right: 16),
             child: CircleAvatar(
               radius: 17,
               backgroundColor: blue,
-              child: const Icon(
+              child: Icon(
                 Icons.person_outline,
                 color: Colors.white,
                 size: 21,
@@ -87,7 +210,6 @@ class StatusPembayaranScreen extends StatelessWidget {
           ),
         ],
       ),
-
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
         child: Column(
@@ -155,9 +277,9 @@ class StatusPembayaranScreen extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  const Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: const [
+                    children: [
                       Text(
                         'Tahapan Pemeriksaan',
                         style: TextStyle(
@@ -166,7 +288,7 @@ class StatusPembayaranScreen extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '3 Dokumen',
+                        '1 Dokumen',
                         style: TextStyle(
                           fontSize: 11,
                           color: muted,
@@ -175,28 +297,11 @@ class StatusPembayaranScreen extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 13),
-
                   _documentItem(
                     Icons.receipt_long_outlined,
                     'Bukti Transfer',
-                    'Nominal $totalPayment',
+                    'Nominal ${widget.totalPayment}',
                     true,
-                  ),
-                  const SizedBox(height: 8),
-
-                  _documentItem(
-                    Icons.badge_outlined,
-                    'KTP Elektronik',
-                    'Terunggah sebelumnya',
-                    false,
-                  ),
-                  const SizedBox(height: 8),
-
-                  _documentItem(
-                    Icons.directions_car_outlined,
-                    'SIM A Aktif',
-                    'Terunggah sebelumnya',
-                    false,
                   ),
                 ],
               ),
@@ -230,7 +335,7 @@ class StatusPembayaranScreen extends StatelessWidget {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                bookingCode,
+                                widget.bookingCode,
                                 style: const TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
@@ -242,7 +347,7 @@ class StatusPembayaranScreen extends StatelessWidget {
                         TextButton.icon(
                           onPressed: () async {
                             await Clipboard.setData(
-                              ClipboardData(text: bookingCode),
+                              ClipboardData(text: widget.bookingCode),
                             );
 
                             if (context.mounted) {
@@ -282,7 +387,7 @@ class StatusPembayaranScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              carCategory.toUpperCase(),
+                              widget.carCategory.toUpperCase(),
                               style: const TextStyle(
                                 color: blue,
                                 fontWeight: FontWeight.bold,
@@ -290,14 +395,14 @@ class StatusPembayaranScreen extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              carName,
+                              widget.carName,
                               style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
                             Text(
-                              'Tahun $carYear • $transmission',
+                              'Tahun ${widget.carYear} • ${widget.transmission}',
                               style: const TextStyle(
                                 color: muted,
                                 fontSize: 11,
@@ -311,9 +416,11 @@ class StatusPembayaranScreen extends StatelessWidget {
 
                   const SizedBox(height: 18),
 
-                  _infoRow('Periode Sewa', '$startDate – $endDate'),
+                  _infoRow(
+                      'Periode Sewa', '${widget.startDate} – ${widget.endDate}'),
                   const SizedBox(height: 9),
-                  _infoRow('Durasi', '$duration ($rentalType)'),
+                  _infoRow(
+                      'Durasi', '${widget.duration} (${widget.rentalType})'),
 
                   const Divider(height: 24),
 
@@ -328,7 +435,7 @@ class StatusPembayaranScreen extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        totalPayment,
+                        widget.totalPayment,
                         style: const TextStyle(
                           color: blue,
                           fontSize: 18,
@@ -360,9 +467,9 @@ class StatusPembayaranScreen extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  const Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: const [
+                    children: [
                       Text(
                         'Rincian Bukti Terkirim',
                         style: TextStyle(
@@ -402,7 +509,7 @@ class StatusPembayaranScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                proofFileName,
+                                widget.proofFileName,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontSize: 12,
@@ -410,7 +517,7 @@ class StatusPembayaranScreen extends StatelessWidget {
                                 ),
                               ),
                               Text(
-                                '$proofFileSize • JPG Format',
+                                '${widget.proofFileSize} • JPG Format',
                                 style: const TextStyle(
                                   fontSize: 10,
                                   color: muted,
@@ -425,9 +532,9 @@ class StatusPembayaranScreen extends StatelessWidget {
 
                   const SizedBox(height: 14),
 
-                  _infoRow('Pengirim', '$senderName ($senderBank)'),
+                  _infoRow('Pengirim', '$_resolvedSenderName ($_resolvedBank)'),
                   const SizedBox(height: 9),
-                  _infoRow('Waktu Kirim', transferTime),
+                  _infoRow('Waktu Kirim', _resolvedTransferTime),
 
                   const SizedBox(height: 14),
 
@@ -435,9 +542,13 @@ class StatusPembayaranScreen extends StatelessWidget {
                     width: double.infinity,
                     height: 47,
                     child: ElevatedButton.icon(
-                      onPressed: () => _showProof(context),
+                      onPressed: _isLoadingProof
+                          ? null
+                          : () => _showProof(context),
                       icon: const Icon(Icons.visibility_outlined, size: 19),
-                      label: const Text('Lihat Bukti Transfer'),
+                      label: Text(_isLoadingProof
+                          ? 'Memuat Bukti...'
+                          : 'Lihat Bukti Transfer'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFDCE5FF),
                         foregroundColor: blue,
@@ -495,7 +606,7 @@ class StatusPembayaranScreen extends StatelessWidget {
               width: double.infinity,
               height: 51,
               child: ElevatedButton(
-                onPressed: onViewOrder ?? () => Navigator.pop(context),
+                onPressed: widget.onViewOrder ?? () => Navigator.pop(context),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: blue,
                   foregroundColor: Colors.white,
@@ -515,7 +626,7 @@ class StatusPembayaranScreen extends StatelessWidget {
             ),
 
             TextButton(
-              onPressed: onHome ?? () => Navigator.pop(context),
+              onPressed: widget.onHome ?? () => Navigator.pop(context),
               child: const Text(
                 'Kembali ke Beranda',
                 style: TextStyle(
@@ -531,7 +642,7 @@ class StatusPembayaranScreen extends StatelessWidget {
   }
 
   Widget _carImage() {
-    if (carImage.isEmpty) {
+    if (widget.carImage.isEmpty) {
       return Container(
         color: const Color(0xFFE7EAF0),
         child: const Icon(Icons.directions_car, color: muted, size: 35),
@@ -539,7 +650,7 @@ class StatusPembayaranScreen extends StatelessWidget {
     }
 
     return Image.network(
-      carImage,
+      widget.carImage,
       fit: BoxFit.cover,
       errorBuilder: (_, __, ___) => Container(
         color: const Color(0xFFE7EAF0),
@@ -673,7 +784,8 @@ class StatusPembayaranScreen extends StatelessWidget {
   }
 
   void _showProof(BuildContext context) {
-    if (proofImageUrl == null || proofImageUrl!.isEmpty) {
+    final imageUrl = _resolvedProofUrl;
+    if (imageUrl.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Foto bukti transfer belum tersedia.'),
@@ -686,24 +798,54 @@ class StatusPembayaranScreen extends StatelessWidget {
       context: context,
       builder: (dialogContext) => Dialog(
         backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Align(
-              alignment: Alignment.topRight,
-              child: IconButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                icon: const Icon(Icons.close),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Bukti Transfer',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: ink,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Image.network(
-                proofImageUrl!,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const Padding(
-                  padding: EdgeInsets.all(25),
-                  child: Text('Gagal memuat bukti transfer.'),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.65,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.network(
+                    imageUrl,
+                    fit: BoxFit.contain,
+                    loadingBuilder: (context, child, progress) {
+                      if (progress == null) return child;
+                      return const Padding(
+                        padding: EdgeInsets.all(40),
+                        child: CircularProgressIndicator(color: blue),
+                      );
+                    },
+                    errorBuilder: (_, __, ___) => const Padding(
+                      padding: EdgeInsets.all(25),
+                      child: Text('Gagal memuat bukti transfer.'),
+                    ),
+                  ),
                 ),
               ),
             ),
