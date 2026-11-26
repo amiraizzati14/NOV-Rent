@@ -172,7 +172,6 @@ class _AccountView extends StatelessWidget {
       data: Theme.of(context).copyWith(
         scaffoldBackgroundColor: _background,
         textTheme: Theme.of(context).textTheme.apply(
-              fontFamily: 'Roboto',
               bodyColor: _ink,
               displayColor: _ink,
             ),

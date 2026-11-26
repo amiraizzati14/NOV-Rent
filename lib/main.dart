@@ -5,6 +5,7 @@ import 'providers/rental_provider.dart';
 import 'providers/auth_provider.dart';
 import 'firebase_options.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,7 +36,7 @@ class NovRentApp extends StatelessWidget {
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2B5CFF)),
-        fontFamily: 'Poppins',
+        textTheme: GoogleFonts.plusJakartaSansTextTheme(),
       ),
       routerConfig: appRouter,
     );

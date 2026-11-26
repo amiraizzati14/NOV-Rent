@@ -86,6 +86,7 @@ class DetailScreen extends StatelessWidget {
             year: year,
             engine: engine,
             luggage: luggage,
+            carData: car,
           );
         },
       ),
@@ -107,6 +108,7 @@ class DetailScreen extends StatelessWidget {
     required String year,
     required String engine,
     required String luggage,
+    required Map<String, dynamic> carData,
   }) {
     return SafeArea(
       child: Column(
@@ -159,7 +161,10 @@ class DetailScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-                        _buildFavoriteButton(),
+                        _buildFavoriteButton(
+                          context: context,
+                          carData: carData,
+                        ),
                       ],
                     ),
                   ),
@@ -446,22 +451,119 @@ class DetailScreen extends StatelessWidget {
   }
 
   // FAVORITE
-  Widget _buildFavoriteButton() {
+  Widget _buildFavoriteButton({
+    required BuildContext context,
+    required Map<String, dynamic> carData,
+  }) {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      return _favoriteIconButton(
+        isFavorite: false,
+        onPressed: () => _toggleFavorite(context, carData, false),
+      );
+    }
+
+    final favoriteRef = FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('favorites')
+        .doc(carId);
+
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: favoriteRef.snapshots(),
+      builder: (context, snapshot) {
+        final isFavorite = snapshot.data?.exists ?? false;
+        return _favoriteIconButton(
+          isFavorite: isFavorite,
+          onPressed: snapshot.connectionState == ConnectionState.waiting
+              ? null
+              : () => _toggleFavorite(context, carData, isFavorite),
+        );
+      },
+    );
+  }
+
+  Widget _favoriteIconButton({
+    required bool isFavorite,
+    required VoidCallback? onPressed,
+  }) {
     return Container(
-      width: 42,
-      height: 42,
+      width: 52,
+      height: 52,
       decoration: BoxDecoration(
         color: Colors.white,
         shape: BoxShape.circle,
-        border: Border.all(
-          color: const Color(0xFFE7E8ED),
+        border: Border.all(color: const Color(0xFFE7E8ED)),
+      ),
+      child: IconButton(
+        tooltip: isFavorite ? 'Hapus dari favorit' : 'Tambah ke favorit',
+        onPressed: onPressed,
+        icon: Icon(
+          isFavorite ? Icons.favorite : Icons.favorite_border,
+          color: isFavorite ? Colors.red : const Color(0xFF5E6470),
         ),
       ),
-      child: const Icon(
-        Icons.favorite_border,
-        color: Color(0xFF5E6470),
-      ),
     );
+  }
+
+  Future<void> _toggleFavorite(
+    BuildContext context,
+    Map<String, dynamic> carData,
+    bool isFavorite,
+  ) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Silakan login terlebih dahulu.')),
+      );
+      return;
+    }
+
+    final favoriteRef = FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('favorites')
+        .doc(carId);
+
+    try {
+      if (isFavorite) {
+        await favoriteRef.delete();
+      } else {
+        final imageUrl = carData['imageUrl']?.toString() ??
+            (carData['imageUrls'] is List &&
+                    (carData['imageUrls'] as List).isNotEmpty
+                ? (carData['imageUrls'] as List).first.toString()
+                : '');
+
+        await favoriteRef.set({
+          'carId': carId,
+          'name': carData['name']?.toString() ?? 'Mobil',
+          'brand': carData['brand']?.toString() ?? '',
+          'category': carData['category']?.toString() ?? '',
+          'pricePerDay': carData['pricePerDay'] ?? 0,
+          'capacity': carData['capacity'] ?? 0,
+          'transmission': carData['transmission']?.toString() ?? '-',
+          'fuelType': carData['fuelType']?.toString() ?? 'Bensin',
+          'imageUrl': imageUrl,
+          'isAvailable': carData['isAvailable'] == true,
+          'savedAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isFavorite
+              ? 'Mobil dihapus dari favorit.'
+              : 'Mobil ditambahkan ke favorit.'),
+        ),
+      );
+    } on FirebaseException catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengubah favorit: ${e.message ?? e.code}')),
+      );
+    }
   }
 
   // STATUS
