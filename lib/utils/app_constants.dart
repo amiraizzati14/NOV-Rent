@@ -28,6 +28,17 @@ class AppColors {
   static const Color dangerLight = Color(0xFFFDECEE);
 }
 
+/// Konfigurasi Statis Pool NOV Rent
+class PoolConfig {
+  static const double lat = -7.3162969;
+  static const double lng = 112.7252774;
+  static const String name = 'Pool NOV Rent';
+  static const String address =
+      'Jl. Ketintang Wiyata Gedung A10, Ketintang, Kec. Gayungan, Surabaya, Jawa Timur 60231';
+  static const String openingHours = 'Buka Setiap Hari: 07:00 - 22:00 WIB';
+  static const double maxDeliveryDistanceKm = 5.0;
+}
+
 /// Helper pemformatan terpusat (Harga, Tanggal, Jam, dan Inisial)
 class AppFormatters {
   static const List<String> days = [
@@ -78,7 +89,7 @@ class AppFormatters {
         : int.tryParse(value.toString().replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
     return 'Rp${intVal.toString().replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-      (m) => '${m[1]}.',
+          (m) => '${m[1]}.',
     )}';
   }
 

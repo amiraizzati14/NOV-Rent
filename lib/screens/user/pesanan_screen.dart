@@ -225,16 +225,16 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
 
           // Urutkan in-memory dari yang paling baru ke lama
           final sortedDocs = [...allDocs]..sort((a, b) {
-              final aTime = a.data()['createdAt'] as Timestamp? ?? Timestamp.now();
-              final bTime = b.data()['createdAt'] as Timestamp? ?? Timestamp.now();
-              return bTime.compareTo(aTime);
-            });
+            final aTime = ((a.data()['created_at'] ?? a.data()['createdAt']) as Timestamp?) ?? Timestamp.now();
+            final bTime = ((b.data()['created_at'] ?? b.data()['createdAt']) as Timestamp?) ?? Timestamp.now();
+            return bTime.compareTo(aTime);
+          });
 
           return TabBarView(
             controller: _tabController,
             children: List.generate(4, (tabIndex) {
               final filteredDocs = sortedDocs.where((doc) {
-                final status = doc.data()['paymentStatus']?.toString() ?? doc.data()['orderStatus']?.toString();
+                final status = doc.data()['orderStatus']?.toString() ?? doc.data()['paymentStatus']?.toString();
                 return _filterByTab(status, tabIndex);
               }).toList();
 
@@ -327,22 +327,75 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
 
   Widget _buildOrderCard(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data();
+    final carId = data['carId']?.toString();
+    final directCarName = data['carName']?.toString();
+
+    if (directCarName != null && directCarName.isNotEmpty) {
+      return _buildOrderCardContent(
+        doc: doc,
+        carName: directCarName,
+        carImage: data['carImage']?.toString() ?? '',
+      );
+    }
+
+    if (carId == null || carId.isEmpty) {
+      return _buildOrderCardContent(
+        doc: doc,
+        carName: 'Mobil',
+        carImage: '',
+      );
+    }
+
+    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      future: FirebaseFirestore.instance.collection('cars').doc(carId).get(),
+      builder: (context, snapshot) {
+        final carData = snapshot.data?.data() ?? {};
+        final carName = carData['name']?.toString() ?? 'Mobil';
+        final carImage = carData['imageUrl']?.toString() ??
+            (carData['imageUrls'] is List && (carData['imageUrls'] as List).isNotEmpty
+                ? carData['imageUrls'][0].toString()
+                : '');
+        final category = carData['category']?.toString() ?? carData['type']?.toString() ?? 'Mobil';
+        final year = carData['year']?.toString() ?? '-';
+        final transmission = carData['transmission']?.toString() ?? 'Automatic';
+
+        return _buildOrderCardContent(
+          doc: doc,
+          carName: carName,
+          carImage: carImage,
+          carCategory: category,
+          carYear: year,
+          carTransmission: transmission,
+        );
+      },
+    );
+  }
+
+  Widget _buildOrderCardContent({
+    required QueryDocumentSnapshot<Map<String, dynamic>> doc,
+    required String carName,
+    required String carImage,
+    String? carCategory,
+    String? carYear,
+    String? carTransmission,
+  }) {
+    final data = doc.data();
     final orderId = doc.id;
 
     final orderNumber = data['orderNumber']?.toString() ?? '#NOV-${orderId.substring(0, 8).toUpperCase()}';
-    final carName = data['carName']?.toString() ?? 'Mobil';
-    final carImage = data['carImage']?.toString() ?? '';
     final grandTotal = data['grandTotal'] as num? ?? 0;
     final rentalDays = data['rentalDays'] as int? ?? 1;
 
     final startDate = (data['startDate'] as Timestamp?)?.toDate();
     final endDate = (data['endDate'] as Timestamp?)?.toDate();
-    final createdAt = (data['createdAt'] as Timestamp?)?.toDate();
+    final createdAt = ((data['created_at'] ?? data['createdAt']) as Timestamp?)?.toDate();
 
-    final serviceType = data['serviceType']?.toString() == 'dengan_sopir' ? 'Dengan Sopir' : 'Lepas Kunci';
+    final serviceType = (data['driverFee'] as num? ?? 0) > 0 || data['serviceType']?.toString() == 'dengan_sopir'
+        ? 'Dengan Sopir'
+        : 'Lepas Kunci';
     final deliveryMethod = data['deliveryMethod']?.toString() == 'diantar' ? 'Diantar' : 'Ambil di Pool';
 
-    final paymentStatus = data['paymentStatus']?.toString() ?? data['orderStatus']?.toString();
+    final paymentStatus = data['orderStatus']?.toString() ?? data['paymentStatus']?.toString() ?? 'menunggu_verifikasi';
     final statusConfig = _getStatusConfig(paymentStatus);
 
     return Container(
@@ -430,13 +483,13 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
                     color: const Color(0xFFF2F4F7),
                     child: carImage.isNotEmpty
                         ? Image.network(
-                            carImage,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(
-                              Icons.directions_car,
-                              color: Colors.grey,
-                            ),
-                          )
+                      carImage,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Icon(
+                        Icons.directions_car,
+                        color: Colors.grey,
+                      ),
+                    )
                         : const Icon(Icons.directions_car, color: Colors.grey),
                   ),
                 ),
@@ -484,6 +537,66 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
                             ),
                           ],
                         ),
+                      if (paymentStatus.toLowerCase() == 'dibatalkan' ||
+                          paymentStatus.toLowerCase() == 'rejected' ||
+                          paymentStatus.toLowerCase() == 'cancelled') ...[
+                        const SizedBox(height: 6),
+                        FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                          future: FirebaseFirestore.instance
+                              .collection('orders')
+                              .doc(orderId)
+                              .collection('notes')
+                              .limit(1)
+                              .get(),
+                          builder: (context, noteSnap) {
+                            String noteText = '';
+                            if (noteSnap.hasData &&
+                                noteSnap.data!.docs.isNotEmpty) {
+                              noteText = noteSnap.data!.docs.first
+                                  .data()['note']
+                                  ?.toString() ??
+                                  '';
+                            }
+                            if (noteText.isEmpty) {
+                              noteText =
+                                  data['rejectionReason']?.toString() ?? '';
+                            }
+                            if (noteText.isEmpty) {
+                              return const SizedBox.shrink();
+                            }
+
+                            return Container(
+                              margin: const EdgeInsets.only(top: 4),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: AppColors.dangerLight,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                    color: AppColors.danger.withOpacity(0.2)),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Icon(Icons.info_outline,
+                                      size: 13, color: AppColors.danger),
+                                  const SizedBox(width: 5),
+                                  Expanded(
+                                    child: Text(
+                                      'Alasan: $noteText',
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.danger,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -518,16 +631,72 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
                   ],
                 ),
                 OutlinedButton(
-                  onPressed: () {
+                  onPressed: () async {
+                    String proofUrl = data['paymentProofUrl']?.toString() ?? '';
+                    String transferTime = '-';
+                    String senderName = data['senderName']?.toString() ?? '';
+                    String senderBank = data['paymentBank']?.toString() ?? 'BCA Transfer';
+                    final String uid = data['userId']?.toString() ?? FirebaseAuth.instance.currentUser?.uid ?? '';
+
+                    try {
+                      // Cari data pembayaran dari koleksi payments
+                      var pSnap = await FirebaseFirestore.instance
+                          .collection('payments')
+                          .where('orderId', isEqualTo: orderId)
+                          .limit(1)
+                          .get();
+                      if (pSnap.docs.isEmpty) {
+                        pSnap = await FirebaseFirestore.instance
+                            .collection('payments')
+                            .where('orderId', isEqualTo: orderNumber)
+                            .limit(1)
+                            .get();
+                      }
+
+                      if (pSnap.docs.isNotEmpty) {
+                        final pData = pSnap.docs.first.data();
+                        if (proofUrl.isEmpty) {
+                          proofUrl = pData['proofImageUrl']?.toString() ?? '';
+                        }
+                        final ts = pData['created_at'] as Timestamp? ?? pData['createdAt'] as Timestamp?;
+                        if (ts != null) {
+                          final dt = ts.toDate();
+                          final dStr = AppFormatters.dateWithYear(dt);
+                          final hStr = dt.hour.toString().padLeft(2, '0');
+                          final mStr = dt.minute.toString().padLeft(2, '0');
+                          transferTime = '$dStr, $hStr:$mStr WIB';
+                        }
+                      }
+                    } catch (_) {}
+
+                    // Cari nama pengirim dari dokumen users
+                    if (senderName.isEmpty && uid.isNotEmpty) {
+                      try {
+                        final uDoc = await FirebaseFirestore.instance
+                            .collection('users')
+                            .doc(uid)
+                            .get();
+                        if (uDoc.exists) {
+                          senderName = uDoc.data()?['name']?.toString() ?? '';
+                        }
+                      } catch (_) {}
+                    }
+                    if (senderName.isEmpty) {
+                      senderName = FirebaseAuth.instance.currentUser?.displayName ?? 'Customer';
+                    }
+
+                    if (!mounted) return;
+
                     Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (context) => StatusPembayaranScreen(
+                          orderId: orderId,
                           bookingCode: orderNumber,
                           carName: carName,
-                          carCategory: data['carCategory']?.toString() ?? 'Mobil',
-                          carYear: data['carYear']?.toString() ?? '-',
-                          transmission: data['transmission']?.toString() ?? 'Automatic',
+                          carCategory: carCategory ?? data['carCategory']?.toString() ?? 'Mobil',
+                          carYear: carYear ?? data['carYear']?.toString() ?? '-',
+                          transmission: carTransmission ?? data['transmission']?.toString() ?? 'Automatic',
                           carImage: carImage,
                           startDate: startDate != null
                               ? AppFormatters.dateWithYear(startDate)
@@ -538,12 +707,12 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
                           duration: '$rentalDays Hari',
                           rentalType: serviceType,
                           totalPayment: AppFormatters.rupiah(grandTotal),
-                          proofFileName: data['proofFileName']?.toString() ?? 'Bukti transfer',
-                          proofFileSize: data['proofFileSize']?.toString() ?? 'File terunggah',
-                          senderName: data['senderName']?.toString() ?? '-',
-                          senderBank: data['senderBank']?.toString() ?? '-',
-                          transferTime: '-',
-                          proofImageUrl: data['paymentProofUrl']?.toString() ?? '',
+                          proofFileName: 'Bukti transfer',
+                          proofFileSize: 'File terunggah',
+                          senderName: senderName,
+                          senderBank: senderBank,
+                          transferTime: transferTime,
+                          proofImageUrl: proofUrl,
                         ),
                       ),
                     );

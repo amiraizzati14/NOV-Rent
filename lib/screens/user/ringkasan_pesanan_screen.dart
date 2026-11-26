@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -46,7 +47,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
   int _rentalDays = 2;
 
   final int _insuranceFee = 10000;
-  final int _deliveryPricePerDay = 50000;
+  final int _deliveryPricePerDay = 5000;
   final int _driverPricePerDay = 150000;
 
   @override
@@ -135,20 +136,33 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
     );
   }
 
+  /// Rumus Haversine untuk kalkulasi jarak GPS dalam kilometer
+  static double _calculateDistance(
+      double lat1, double lon1, double lat2, double lon2) {
+    const double p = 0.017453292519943295; // Math.PI / 180
+    final a = 0.5 -
+        math.cos((lat2 - lat1) * p) / 2 +
+        math.cos(lat1 * p) *
+            math.cos(lat2 * p) *
+            (1 - math.cos((lon2 - lon1) * p)) /
+            2;
+    return 12742 * math.asin(math.sqrt(math.max(0.0, a)));
+  }
+
   Future<void> _openMapLocationPicker({
-    required double poolLat,
-    required double poolLng,
-    required String poolAddress,
+    double poolLat = PoolConfig.lat,
+    double poolLng = PoolConfig.lng,
+    String poolAddress = PoolConfig.address,
   }) async {
     final result = await MapLocationPickerSheet.show(
       context,
       poolLat: poolLat,
       poolLng: poolLng,
       poolAddress: poolAddress,
-      initialLat: _deliveryLat,
-      initialLng: _deliveryLng,
+      initialLat: _deliveryLat ?? poolLat,
+      initialLng: _deliveryLng ?? poolLng,
       initialNotes: _deliveryNotes,
-      maxDistanceKm: 5.0,
+      maxDistanceKm: PoolConfig.maxDeliveryDistanceKm,
     );
 
     if (result != null) {
@@ -163,12 +177,12 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
   }
 
   void _handlePayment(
-    Map<String, dynamic> car,
-    Map<String, dynamic> user, {
-    required double poolLat,
-    required double poolLng,
-    required String poolAddress,
-  }) {
+      Map<String, dynamic> car,
+      Map<String, dynamic> user, {
+        double poolLat = PoolConfig.lat,
+        double poolLng = PoolConfig.lng,
+        String poolAddress = PoolConfig.address,
+      }) {
     // Validasi lokasi pengantaran bila user memilih "Diantar ke Alamat"
     if (_isDelivery) {
       if (_deliveryAddress == null ||
@@ -193,11 +207,18 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
         return;
       }
 
-      if (_deliveryDistance != null && _deliveryDistance! > 5.0) {
+      final double distanceCheck = _calculateDistance(
+        poolLat,
+        poolLng,
+        _deliveryLat!,
+        _deliveryLng!,
+      );
+
+      if (distanceCheck > PoolConfig.maxDeliveryDistanceKm) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Jarak pengantaran (${_deliveryDistance!.toStringAsFixed(1)} km) melebihi batas maksimal 5 km dari pool.',
+              'Jarak pengantaran (${distanceCheck.toStringAsFixed(1)} km) melebihi batas maksimal 5 km dari pool.',
             ),
             backgroundColor: AppColors.danger,
             action: SnackBarAction(
@@ -237,6 +258,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
       'endDate': _end,
       'rentalDays': _rentalDays,
       'withDriver': widget.withDriver,
+      'driverId': null,
       'isDelivery': _isDelivery,
       'deliveryAddress': _isDelivery ? _deliveryAddress : null,
       'deliveryNotes': _isDelivery ? _deliveryNotes : null,
@@ -267,990 +289,976 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
       );
     }
 
+    const double poolLat = PoolConfig.lat;
+    const double poolLng = PoolConfig.lng;
+    const String poolAddress = PoolConfig.address;
+
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance
-          .collection('settings')
-          .doc('general')
+          .collection('cars')
+          .doc(widget.carId)
           .snapshots(),
-      builder: (context, settingsSnapshot) {
-        final settings = settingsSnapshot.data?.data() ?? {};
-        final String poolAddress = settings['poolAddress']?.toString() ??
-            'Jl. Raya Bogor No. 123, Kel. Cisalak, Kec. Sukmajaya, Kota Depok';
-        final Map<String, dynamic>? poolLatLng =
-            settings['poolLatLng'] as Map<String, dynamic>?;
-        final double poolLat =
-            (poolLatLng?['lat'] as num?)?.toDouble() ?? -6.3923;
-        final double poolLng =
-            (poolLatLng?['lng'] as num?)?.toDouble() ?? 106.8317;
+      builder: (context, carSnapshot) {
+        if (carSnapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            backgroundColor: lightBg,
+            body: Center(
+                child: CircularProgressIndicator(color: primaryBlue)),
+          );
+        }
+
+        if (!carSnapshot.hasData || !carSnapshot.data!.exists) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Ringkasan & Pembayaran')),
+            body: const Center(child: Text('Data mobil tidak ditemukan.')),
+          );
+        }
+
+        final car = carSnapshot.data!.data()!;
 
         return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance
-              .collection('cars')
-              .doc(widget.carId)
+              .collection('users')
+              .doc(currentUser.uid)
               .snapshots(),
-          builder: (context, carSnapshot) {
-            if (carSnapshot.connectionState == ConnectionState.waiting) {
-              return const Scaffold(
-                backgroundColor: lightBg,
-                body: Center(
-                    child: CircularProgressIndicator(color: primaryBlue)),
-              );
-            }
+          builder: (context, userSnapshot) {
+            final user = userSnapshot.data?.data() ?? {};
 
-            if (!carSnapshot.hasData || !carSnapshot.data!.exists) {
-              return Scaffold(
-                appBar: AppBar(title: const Text('Ringkasan & Pembayaran')),
-                body: const Center(child: Text('Data mobil tidak ditemukan.')),
-              );
-            }
+            final String carName = car['name']?.toString() ?? 'Mobil';
+            final String year = car['year']?.toString() ?? '2023';
+            final String transmission =
+                car['transmission']?.toString() ?? 'Manual';
+            final int capacity = (car['capacity'] as num?)?.toInt() ?? 7;
+            final int pricePerDay =
+                (car['pricePerDay'] as num?)?.toInt() ?? 350000;
+            final String imageUrl = car['imageUrl']?.toString() ??
+                (car['imageUrls'] is List &&
+                    (car['imageUrls'] as List).isNotEmpty
+                    ? (car['imageUrls'] as List).first.toString()
+                    : '');
 
-            final car = carSnapshot.data!.data()!;
+            final String userName = user['name']?.toString() ?? 'Pengguna';
+            final String userPhone =
+                user['phone']?.toString() ?? '+62 812-3456-7890';
 
-            return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-              stream: FirebaseFirestore.instance
-                  .collection('users')
-                  .doc(currentUser.uid)
-                  .snapshots(),
-              builder: (context, userSnapshot) {
-                final user = userSnapshot.data?.data() ?? {};
+            // Hitung kalkulasi harga
+            final int unitTotal = pricePerDay * _rentalDays;
+            final int deliveryFee =
+            _isDelivery ? _deliveryPricePerDay * _rentalDays : 0;
+            final int driverFee =
+            widget.withDriver ? _driverPricePerDay * _rentalDays : 0;
+            final int grandTotal =
+                unitTotal + _insuranceFee + deliveryFee + driverFee;
 
-                final String carName = car['name']?.toString() ?? 'Mobil';
-                final String year = car['year']?.toString() ?? '2023';
-                final String transmission =
-                    car['transmission']?.toString() ?? 'Manual';
-                final int capacity = (car['capacity'] as num?)?.toInt() ?? 7;
-                final int pricePerDay =
-                    (car['pricePerDay'] as num?)?.toInt() ?? 350000;
-                final String imageUrl = car['imageUrl']?.toString() ??
-                    (car['imageUrls'] is List &&
-                            (car['imageUrls'] as List).isNotEmpty
-                        ? (car['imageUrls'] as List).first.toString()
-                        : '');
-
-                final String userName = user['name']?.toString() ?? 'Pengguna';
-                final String userPhone =
-                    user['phone']?.toString() ?? '+62 812-3456-7890';
-
-                // Hitung kalkulasi harga
-                final int unitTotal = pricePerDay * _rentalDays;
-                final int deliveryFee =
-                    _isDelivery ? _deliveryPricePerDay * _rentalDays : 0;
-                final int driverFee =
-                    widget.withDriver ? _driverPricePerDay * _rentalDays : 0;
-                final int grandTotal =
-                    unitTotal + _insuranceFee + deliveryFee + driverFee;
-
-                return Scaffold(
-                  backgroundColor: lightBg,
-                  appBar: AppBar(
-                    backgroundColor: Colors.white,
-                    elevation: 0,
-                    leading: IconButton(
-                      icon: const Icon(Icons.arrow_back_ios_new,
-                          size: 20, color: darkText),
-                      onPressed: () => Navigator.pop(context),
+            return Scaffold(
+              backgroundColor: lightBg,
+              appBar: AppBar(
+                backgroundColor: Colors.white,
+                elevation: 0,
+                leading: IconButton(
+                  icon: const Icon(Icons.arrow_back_ios_new,
+                      size: 20, color: darkText),
+                  onPressed: () => Navigator.pop(context),
+                ),
+                title: const Text(
+                  'Ringkasan & Pembayaran',
+                  style: TextStyle(
+                    color: darkText,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                centerTitle: false,
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.more_vert, color: darkText),
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+              body: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                children: [
+                  // ===============================
+                  // 1. CAR CARD
+                  // ===============================
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE9ECF2)),
                     ),
-                    title: const Text(
-                      'Ringkasan & Pembayaran',
-                      style: TextStyle(
-                        color: darkText,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            width: 85,
+                            height: 60,
+                            color: const Color(0xFFF2F4F7),
+                            child: imageUrl.isNotEmpty
+                                ? Image.network(
+                              imageUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) =>
+                              const Icon(
+                                Icons.directions_car,
+                                color: Colors.grey,
+                              ),
+                            )
+                                : const Icon(Icons.directions_car,
+                                color: Colors.grey),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF2F6),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '$transmission • $capacity Kursi',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    color: Color(0xFF5A6474),
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                '$carName ($year)',
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                  color: darkText,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 4),
+                              Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: _formatCurrency(pricePerDay),
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                        color: primaryBlue,
+                                      ),
+                                    ),
+                                    const TextSpan(
+                                      text: ' /hari',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: mutedText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // ===============================
+                  // 2. RINGKASAN JADWAL SEWA
+                  // ===============================
+                  const Text(
+                    'Ringkasan Jadwal Sewa',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: darkText,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border:
+                            Border.all(color: const Color(0xFFE9ECF2)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Mulai Sewa',
+                                  style: TextStyle(
+                                      fontSize: 11, color: mutedText)),
+                              const SizedBox(height: 4),
+                              Text(_formatDateShort(_start),
+                                  style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: darkText)),
+                              const SizedBox(height: 2),
+                              const Text('09:00 WIB',
+                                  style: TextStyle(
+                                      fontSize: 11, color: mutedText)),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                    centerTitle: false,
-                    actions: [
-                      IconButton(
-                        icon: const Icon(Icons.more_vert, color: darkText),
-                        onPressed: () {},
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border:
+                            Border.all(color: const Color(0xFFE9ECF2)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Selesai Sewa',
+                                  style: TextStyle(
+                                      fontSize: 11, color: mutedText)),
+                              const SizedBox(height: 4),
+                              Text(_formatDateShort(_end),
+                                  style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: darkText)),
+                              const SizedBox(height: 2),
+                              const Text('09:00 WIB',
+                                  style: TextStyle(
+                                      fontSize: 11, color: mutedText)),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  body: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+
+                  const SizedBox(height: 18),
+
+                  // ===============================
+                  // 3. DATA PENYEWA
+                  // ===============================
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      // ===============================
-                      // 1. CAR CARD
-                      // ===============================
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE9ECF2)),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: Container(
-                                width: 85,
-                                height: 60,
-                                color: const Color(0xFFF2F4F7),
-                                child: imageUrl.isNotEmpty
-                                    ? Image.network(
-                                        imageUrl,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) =>
-                                            const Icon(
-                                          Icons.directions_car,
-                                          color: Colors.grey,
-                                        ),
-                                      )
-                                    : const Icon(Icons.directions_car,
-                                        color: Colors.grey),
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFEFF2F6),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      '$transmission • $capacity Kursi',
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        color: Color(0xFF5A6474),
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    '$carName ($year)',
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                      color: darkText,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text.rich(
-                                    TextSpan(
-                                      children: [
-                                        TextSpan(
-                                          text: _formatCurrency(pricePerDay),
-                                          style: const TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.bold,
-                                            color: primaryBlue,
-                                          ),
-                                        ),
-                                        const TextSpan(
-                                          text: ' /hari',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: mutedText,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 18),
-
-                      // ===============================
-                      // 2. RINGKASAN JADWAL SEWA
-                      // ===============================
                       const Text(
-                        'Ringkasan Jadwal Sewa',
+                        'Data Penyewa',
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
                           color: darkText,
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                border:
-                                    Border.all(color: const Color(0xFFE9ECF2)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('Mulai Sewa',
-                                      style: TextStyle(
-                                          fontSize: 11, color: mutedText)),
-                                  const SizedBox(height: 4),
-                                  Text(_formatDateShort(_start),
-                                      style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.bold,
-                                          color: darkText)),
-                                  const SizedBox(height: 2),
-                                  const Text('09:00 WIB',
-                                      style: TextStyle(
-                                          fontSize: 11, color: mutedText)),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                border:
-                                    Border.all(color: const Color(0xFFE9ECF2)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('Selesai Sewa',
-                                      style: TextStyle(
-                                          fontSize: 11, color: mutedText)),
-                                  const SizedBox(height: 4),
-                                  Text(_formatDateShort(_end),
-                                      style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.bold,
-                                          color: darkText)),
-                                  const SizedBox(height: 2),
-                                  const Text('09:00 WIB',
-                                      style: TextStyle(
-                                          fontSize: 11, color: mutedText)),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 18),
-
-                      // ===============================
-                      // 3. DATA PENYEWA
-                      // ===============================
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'Data Penyewa',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: darkText,
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEAF0FA),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.security,
-                                    size: 12, color: Color(0xFF5A6474)),
-                                SizedBox(width: 4),
-                                Text('Terlindungi',
-                                    style: TextStyle(
-                                        fontSize: 10,
-                                        color: Color(0xFF5A6474),
-                                        fontWeight: FontWeight.w500)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE9ECF2)),
-                        ),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 20,
-                                  backgroundColor: const Color(0xFFDEE6F3),
-                                  child: Text(
-                                    _getInitials(userName),
-                                    style: const TextStyle(
-                                        color: Color(0xFF2C3E55),
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        userName,
-                                        style: const TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.bold,
-                                            color: darkText),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Row(
-                                        children: [
-                                          const Icon(Icons.phone,
-                                              size: 12, color: mutedText),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            userPhone,
-                                            style: const TextStyle(
-                                                fontSize: 12, color: mutedText),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 9),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF0F5FF),
-                                borderRadius: BorderRadius.circular(10),
-                                border:
-                                    Border.all(color: const Color(0xFFD6E4FF)),
-                              ),
-                              child: const Row(
-                                children: [
-                                  Icon(Icons.verified_user_rounded,
-                                      color: primaryBlue, size: 18),
-                                  SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'KTP & SIM A Terverifikasi',
-                                      style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          color: primaryBlue),
-                                    ),
-                                  ),
-                                  Icon(Icons.check_circle,
-                                      color: primaryBlue, size: 18),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 18),
-
-                      // ===============================
-                      // 4. METODE SERAH TERIMA
-                      // ===============================
-                      const Text(
-                        'Metode Serah Terima',
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: darkText),
-                      ),
-                      const SizedBox(height: 2),
-                      const Text(
-                        'Pilih cara menerima kendaraan',
-                        style: TextStyle(fontSize: 11, color: mutedText),
-                      ),
-                      const SizedBox(height: 10),
-
-                      // Pilihan 1: Ambil Sendiri
-                      InkWell(
-                        onTap: () => setState(() => _isDelivery = false),
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: !_isDelivery
-                                ? const Color(0xFFF2F7FF)
-                                : Colors.white,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: !_isDelivery
-                                  ? primaryBlue
-                                  : const Color(0xFFE9ECF2),
-                              width: !_isDelivery ? 1.5 : 1,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.storefront_outlined,
-                                  color: primaryBlue, size: 22),
-                              const SizedBox(width: 12),
-                              const Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Ambil Sendiri di Rental',
-                                        style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.bold,
-                                            color: darkText)),
-                                    SizedBox(height: 2),
-                                    Text('GRATIS',
-                                        style: TextStyle(
-                                            fontSize: 11,
-                                            color: primaryBlue,
-                                            fontWeight: FontWeight.w700)),
-                                  ],
-                                ),
-                              ),
-                              Icon(
-                                !_isDelivery
-                                    ? Icons.radio_button_checked
-                                    : Icons.radio_button_off,
-                                color: !_isDelivery ? primaryBlue : Colors.grey,
-                                size: 20,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      const SizedBox(height: 8),
-
-                      // Pilihan 2: Diantar ke Alamat
-                      InkWell(
-                        onTap: () {
-                          setState(() => _isDelivery = true);
-                          if (_deliveryAddress == null) {
-                            _openMapLocationPicker(
-                              poolLat: poolLat,
-                              poolLng: poolLng,
-                              poolAddress: poolAddress,
-                            );
-                          }
-                        },
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: _isDelivery
-                                ? const Color(0xFFF2F7FF)
-                                : const Color(0xFFFAFAFC),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: _isDelivery
-                                  ? primaryBlue
-                                  : const Color(0xFFE9ECF2),
-                              width: _isDelivery ? 1.5 : 1,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.local_shipping_outlined,
-                                  color:
-                                      _isDelivery ? primaryBlue : Colors.grey,
-                                  size: 22),
-                              const SizedBox(width: 12),
-                              const Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Diantar ke Alamat',
-                                        style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.bold,
-                                            color: darkText)),
-                                    SizedBox(height: 2),
-                                    Text('+Rp50.000 / hari',
-                                        style: TextStyle(
-                                            fontSize: 11, color: mutedText)),
-                                  ],
-                                ),
-                              ),
-                              Icon(
-                                _isDelivery
-                                    ? Icons.radio_button_checked
-                                    : Icons.radio_button_off,
-                                color: _isDelivery ? primaryBlue : Colors.grey,
-                                size: 20,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // Info Box Pool (Ambil Sendiri)
-                      if (!_isDelivery)
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: const Color(0xFFE9ECF2)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(9),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFEBF2FF),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: const Icon(Icons.storefront,
-                                        color: primaryBlue, size: 22),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const Text('Pool NOV Rent',
-                                            style: TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.bold,
-                                                color: darkText)),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          poolAddress,
-                                          style: const TextStyle(
-                                              fontSize: 11,
-                                              color: Color(0xFF4A5568),
-                                              height: 1.4),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        const Row(
-                                          children: [
-                                            Icon(Icons.access_time,
-                                                size: 13, color: primaryBlue),
-                                            SizedBox(width: 4),
-                                            Text(
-                                                'Buka Setiap Hari: 07:00 - 22:00 WIB',
-                                                style: TextStyle(
-                                                    fontSize: 11,
-                                                    color: Color(0xFF4A5568))),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      onPressed: () {
-                                        final mapsUrl =
-                                            'https://www.google.com/maps/search/?api=1&query=$poolLat,$poolLng';
-                                        Clipboard.setData(
-                                            ClipboardData(text: mapsUrl));
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                                'Link Google Maps ($poolLat, $poolLng) disalin!'),
-                                            duration:
-                                                const Duration(seconds: 2),
-                                          ),
-                                        );
-                                      },
-                                      icon: const Icon(Icons.explore_outlined,
-                                          size: 16),
-                                      label: const Text('Buka di Google Maps',
-                                          style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w600)),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: darkText,
-                                        side: const BorderSide(
-                                            color: Color(0xFFE2E8F0)),
-                                        shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(10)),
-                                        padding: const EdgeInsets.symmetric(
-                                            vertical: 8),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      onPressed: () {
-                                        Clipboard.setData(ClipboardData(
-                                          text: poolAddress,
-                                        ));
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          const SnackBar(
-                                            content: Text(
-                                                'Alamat pool berhasil disalin!'),
-                                            duration: Duration(seconds: 2),
-                                          ),
-                                        );
-                                      },
-                                      icon: const Icon(Icons.copy, size: 16),
-                                      label: const Text('Salin',
-                                          style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w600)),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: darkText,
-                                        side: const BorderSide(
-                                            color: Color(0xFFE2E8F0)),
-                                        shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(10)),
-                                        padding: const EdgeInsets.symmetric(
-                                            vertical: 8),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              const Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Icon(Icons.discount_outlined,
-                                      size: 16, color: primaryBlue),
-                                  SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'Petugas pool kami akan menyambut Anda, melakukan cek fisik unit bersama, dan serah terima kunci serta dokumen STNK.',
-                                      style: TextStyle(
-                                          fontSize: 11,
-                                          color: Color(0xFF4A5568),
-                                          height: 1.4),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  const Icon(Icons.calendar_today_outlined,
-                                      size: 15, color: primaryBlue),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      const Text('Jadwal Pengambilan',
-                                          style: TextStyle(
-                                              fontSize: 10, color: mutedText)),
-                                      Text(
-                                        '${_formatDateShort(_start)} • 09:00 WIB',
-                                        style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.bold,
-                                            color: darkText),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        )
-                      else
-                        _buildDeliveryLocationCard(
-                          poolLat,
-                          poolLng,
-                          poolAddress,
-                        ),
-
-                      const SizedBox(height: 18),
-
-                      // ===============================
-                      // 5. METODE PEMBAYARAN
-                      // ===============================
-                      const Text(
-                        'Metode Pembayaran',
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: darkText),
-                      ),
-                      const SizedBox(height: 10),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                            horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFE9ECF2)),
+                          color: const Color(0xFFEAF0FA),
+                          borderRadius: BorderRadius.circular(20),
                         ),
-                        child: Row(
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEBF2FF),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                _paymentBank,
-                                style: const TextStyle(
-                                  color: primaryBlue,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _paymentMethod,
-                                    style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: darkText),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  const Text(
-                                    'Konfirmasi otomatis Instan',
-                                    style: TextStyle(
-                                        fontSize: 11, color: mutedText),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _showPaymentPicker,
-                              child: const Text('Ganti',
-                                  style: TextStyle(
-                                      color: primaryBlue,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold)),
-                            ),
-                            const Icon(Icons.radio_button_checked,
-                                color: primaryBlue, size: 18),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 18),
-
-                      // ===============================
-                      // 6. RINCIAN PEMBAYARAN
-                      // ===============================
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE9ECF2)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Rincian Pembayaran',
-                              style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                  color: darkText),
-                            ),
-                            const SizedBox(height: 12),
-                            _priceRow(
-                              'Sewa Unit ($_rentalDays hari × ${_formatCurrency(pricePerDay)})',
-                              _formatCurrency(unitTotal),
-                            ),
-                            const SizedBox(height: 8),
-                            _priceRow(
-                              'Biaya Layanan & Asuransi',
-                              _formatCurrency(_insuranceFee),
-                            ),
-                            const SizedBox(height: 8),
-                            _priceRow(
-                              'Biaya Antar ($_rentalDays hari × ${_formatCurrency(_deliveryPricePerDay)})',
-                              _isDelivery
-                                  ? _formatCurrency(deliveryFee)
-                                  : 'Rp0',
-                            ),
-                            if (widget.withDriver) ...[
-                              const SizedBox(height: 8),
-                              _priceRow(
-                                'Biaya Sopir ($_rentalDays hari × ${_formatCurrency(_driverPricePerDay)})',
-                                _formatCurrency(driverFee),
-                              ),
-                            ] else ...[
-                              const SizedBox(height: 8),
-                              _priceRow(
-                                'Biaya Sopir ($_rentalDays hari × ${_formatCurrency(_driverPricePerDay)})',
-                                'Rp0',
-                              ),
-                            ],
-                            const SizedBox(height: 12),
-                            const Divider(height: 1, color: Color(0xFFE9ECF2)),
-                            const SizedBox(height: 12),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text(
-                                  'Total Tagihan Saat Ini',
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                      color: darkText),
-                                ),
-                                Text(
-                                  _formatCurrency(grandTotal),
-                                  style: const TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.bold,
-                                      color: primaryBlue),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEAF2FF),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.info_outline,
-                                      size: 15, color: primaryBlue),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      !_isDelivery
-                                          ? 'Ambil sendiri tidak dikenakan biaya antar.'
-                                          : 'Mobil akan diantarkan tepat waktu ke lokasi Anda.',
-                                      style: const TextStyle(
-                                          fontSize: 11, color: primaryBlue),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+                            Icon(Icons.security,
+                                size: 12, color: Color(0xFF5A6474)),
+                            SizedBox(width: 4),
+                            Text('Terlindungi',
+                                style: TextStyle(
+                                    fontSize: 10,
+                                    color: Color(0xFF5A6474),
+                                    fontWeight: FontWeight.w500)),
                           ],
                         ),
                       ),
                     ],
                   ),
-                  bottomNavigationBar: Container(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                    decoration: const BoxDecoration(
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
                       color: Colors.white,
-                      border: Border(top: BorderSide(color: Color(0xFFEAECF0))),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE9ECF2)),
                     ),
-                    child: SafeArea(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 20,
+                              backgroundColor: const Color(0xFFDEE6F3),
+                              child: Text(
+                                _getInitials(userName),
+                                style: const TextStyle(
+                                    color: Color(0xFF2C3E55),
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment:
+                                CrossAxisAlignment.start,
                                 children: [
-                                  const Text('Total Pembayaran',
-                                      style: TextStyle(
-                                          fontSize: 11, color: mutedText)),
                                   Text(
-                                    _formatCurrency(grandTotal),
+                                    userName,
                                     style: const TextStyle(
-                                        fontSize: 18,
+                                        fontSize: 14,
                                         fontWeight: FontWeight.bold,
                                         color: darkText),
                                   ),
-                                ],
-                              ),
-                              Text(
-                                !_isDelivery ? 'Ambil Sendiri' : 'Diantar',
-                                style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: primaryBlue),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 48,
-                            child: ElevatedButton(
-                              onPressed: () => _handlePayment(
-                                car,
-                                user,
-                                poolLat: poolLat,
-                                poolLng: poolLng,
-                                poolAddress: poolAddress,
-                              ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: primaryBlue,
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12)),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Text('Bayar Sekarang',
-                                      style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.bold)),
-                                  const SizedBox(width: 8),
-                                  Text(_formatCurrency(grandTotal),
-                                      style: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.bold)),
-                                  const SizedBox(width: 6),
-                                  const Icon(Icons.arrow_forward, size: 16),
+                                  const SizedBox(height: 3),
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.phone,
+                                          size: 12, color: mutedText),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        userPhone,
+                                        style: const TextStyle(
+                                            fontSize: 12, color: mutedText),
+                                      ),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0F5FF),
+                            borderRadius: BorderRadius.circular(10),
+                            border:
+                            Border.all(color: const Color(0xFFD6E4FF)),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(Icons.verified_user_rounded,
+                                  color: primaryBlue, size: 18),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'KTP & SIM A Terverifikasi',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: primaryBlue),
+                                ),
+                              ),
+                              Icon(Icons.check_circle,
+                                  color: primaryBlue, size: 18),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // ===============================
+                  // 4. METODE SERAH TERIMA
+                  // ===============================
+                  const Text(
+                    'Metode Serah Terima',
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: darkText),
+                  ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Pilih cara menerima kendaraan',
+                    style: TextStyle(fontSize: 11, color: mutedText),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Pilihan 1: Ambil Sendiri
+                  InkWell(
+                    onTap: () => setState(() => _isDelivery = false),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: !_isDelivery
+                            ? const Color(0xFFF2F7FF)
+                            : Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: !_isDelivery
+                              ? primaryBlue
+                              : const Color(0xFFE9ECF2),
+                          width: !_isDelivery ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.storefront_outlined,
+                              color: primaryBlue, size: 22),
+                          const SizedBox(width: 12),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Ambil Sendiri di Rental',
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: darkText)),
+                                SizedBox(height: 2),
+                                Text('GRATIS',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        color: primaryBlue,
+                                        fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            !_isDelivery
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            color: !_isDelivery ? primaryBlue : Colors.grey,
+                            size: 20,
                           ),
                         ],
                       ),
                     ),
                   ),
-                );
-              },
+
+                  const SizedBox(height: 8),
+
+                  // Pilihan 2: Diantar ke Alamat
+                  InkWell(
+                    onTap: () {
+                      setState(() => _isDelivery = true);
+                      if (_deliveryAddress == null) {
+                        _openMapLocationPicker(
+                          poolLat: poolLat,
+                          poolLng: poolLng,
+                          poolAddress: poolAddress,
+                        );
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: _isDelivery
+                            ? const Color(0xFFF2F7FF)
+                            : const Color(0xFFFAFAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _isDelivery
+                              ? primaryBlue
+                              : const Color(0xFFE9ECF2),
+                          width: _isDelivery ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.local_shipping_outlined,
+                              color:
+                              _isDelivery ? primaryBlue : Colors.grey,
+                              size: 22),
+                          const SizedBox(width: 12),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Diantar ke Alamat',
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: darkText)),
+                                SizedBox(height: 2),
+                                Text('+Rp5.000',
+                                    style: TextStyle(
+                                        fontSize: 11, color: mutedText)),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            _isDelivery
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            color: _isDelivery ? primaryBlue : Colors.grey,
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // Info Box Pool (Ambil Sendiri)
+                  if (!_isDelivery)
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE9ECF2)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(9),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEBF2FF),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(Icons.storefront,
+                                    color: primaryBlue, size: 22),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                  CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('Pool NOV Rent',
+                                        style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.bold,
+                                            color: darkText)),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      poolAddress,
+                                      style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFF4A5568),
+                                          height: 1.4),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const Row(
+                                      children: [
+                                        Icon(Icons.access_time,
+                                            size: 13, color: primaryBlue),
+                                        SizedBox(width: 4),
+                                        Text(
+                                            'Buka Setiap Hari: 07:00 - 22:00 WIB',
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                color: Color(0xFF4A5568))),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () {
+                                    final mapsUrl =
+                                        'https://www.google.com/maps/search/?api=1&query=$poolLat,$poolLng';
+                                    Clipboard.setData(
+                                        ClipboardData(text: mapsUrl));
+                                    ScaffoldMessenger.of(context)
+                                        .showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                            'Link Google Maps ($poolLat, $poolLng) disalin!'),
+                                        duration:
+                                        const Duration(seconds: 2),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.explore_outlined,
+                                      size: 16),
+                                  label: const Text('Buka di Google Maps',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: darkText,
+                                    side: const BorderSide(
+                                        color: Color(0xFFE2E8F0)),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                        BorderRadius.circular(10)),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 8),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () {
+                                    Clipboard.setData(ClipboardData(
+                                      text: poolAddress,
+                                    ));
+                                    ScaffoldMessenger.of(context)
+                                        .showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                            'Alamat pool berhasil disalin!'),
+                                        duration: Duration(seconds: 2),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.copy, size: 16),
+                                  label: const Text('Salin',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: darkText,
+                                    side: const BorderSide(
+                                        color: Color(0xFFE2E8F0)),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                        BorderRadius.circular(10)),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 8),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          const Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.discount_outlined,
+                                  size: 16, color: primaryBlue),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Petugas pool kami akan menyambut Anda, melakukan cek fisik unit bersama, dan serah terima kunci serta dokumen STNK.',
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      color: Color(0xFF4A5568),
+                                      height: 1.4),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              const Icon(Icons.calendar_today_outlined,
+                                  size: 15, color: primaryBlue),
+                              const SizedBox(width: 8),
+                              Column(
+                                crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Jadwal Pengambilan',
+                                      style: TextStyle(
+                                          fontSize: 10, color: mutedText)),
+                                  Text(
+                                    '${_formatDateShort(_start)} • 09:00 WIB',
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        color: darkText),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    _buildDeliveryLocationCard(
+                      poolLat,
+                      poolLng,
+                      poolAddress,
+                    ),
+
+                  const SizedBox(height: 18),
+
+                  // ===============================
+                  // 5. METODE PEMBAYARAN
+                  // ===============================
+                  const Text(
+                    'Metode Pembayaran',
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: darkText),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE9ECF2)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEBF2FF),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            _paymentBank,
+                            style: const TextStyle(
+                              color: primaryBlue,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _paymentMethod,
+                                style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: darkText),
+                              ),
+                              const SizedBox(height: 2),
+                              const Text(
+                                'Konfirmasi otomatis Instan',
+                                style: TextStyle(
+                                    fontSize: 11, color: mutedText),
+                              ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _showPaymentPicker,
+                          child: const Text('Ganti',
+                              style: TextStyle(
+                                  color: primaryBlue,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold)),
+                        ),
+                        const Icon(Icons.radio_button_checked,
+                            color: primaryBlue, size: 18),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // ===============================
+                  // 6. RINCIAN PEMBAYARAN
+                  // ===============================
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE9ECF2)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Rincian Pembayaran',
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: darkText),
+                        ),
+                        const SizedBox(height: 12),
+                        _priceRow(
+                          'Sewa Unit ($_rentalDays hari × ${_formatCurrency(pricePerDay)})',
+                          _formatCurrency(unitTotal),
+                        ),
+                        const SizedBox(height: 8),
+                        _priceRow(
+                          'Biaya Layanan & Asuransi',
+                          _formatCurrency(_insuranceFee),
+                        ),
+                        const SizedBox(height: 8),
+                        _priceRow(
+                          'Biaya Antar ($_rentalDays hari × ${_formatCurrency(_deliveryPricePerDay)})',
+                          _isDelivery
+                              ? _formatCurrency(deliveryFee)
+                              : 'Rp0',
+                        ),
+                        if (widget.withDriver) ...[
+                          const SizedBox(height: 8),
+                          _priceRow(
+                            'Biaya Sopir ($_rentalDays hari × ${_formatCurrency(_driverPricePerDay)})',
+                            _formatCurrency(driverFee),
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 8),
+                          _priceRow(
+                            'Biaya Sopir ($_rentalDays hari × ${_formatCurrency(_driverPricePerDay)})',
+                            'Rp0',
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        const Divider(height: 1, color: Color(0xFFE9ECF2)),
+                        const SizedBox(height: 12),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Total Tagihan Saat Ini',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: darkText),
+                            ),
+                            Text(
+                              _formatCurrency(grandTotal),
+                              style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                  color: primaryBlue),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEAF2FF),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.info_outline,
+                                  size: 15, color: primaryBlue),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  !_isDelivery
+                                      ? 'Ambil sendiri tidak dikenakan biaya antar.'
+                                      : 'Mobil akan diantarkan tepat waktu ke lokasi Anda.',
+                                  style: const TextStyle(
+                                      fontSize: 11, color: primaryBlue),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              bottomNavigationBar: Container(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(top: BorderSide(color: Color(0xFFEAECF0))),
+                ),
+                child: SafeArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Total Pembayaran',
+                                  style: TextStyle(
+                                      fontSize: 11, color: mutedText)),
+                              Text(
+                                _formatCurrency(grandTotal),
+                                style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: darkText),
+                              ),
+                            ],
+                          ),
+                          Text(
+                            !_isDelivery ? 'Ambil Sendiri' : 'Diantar',
+                            style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: primaryBlue),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton(
+                          onPressed: () => _handlePayment(
+                            car,
+                            user,
+                            poolLat: poolLat,
+                            poolLng: poolLng,
+                            poolAddress: poolAddress,
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: primaryBlue,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Text('Bayar Sekarang',
+                                  style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold)),
+                              const SizedBox(width: 8),
+                              Text(_formatCurrency(grandTotal),
+                                  style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold)),
+                              const SizedBox(width: 6),
+                              const Icon(Icons.arrow_forward, size: 16),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             );
           },
         );
@@ -1263,19 +1271,19 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(label,
-          style: const TextStyle(fontSize: 12, color: Color(0xFF4A5568))),
+            style: const TextStyle(fontSize: 12, color: Color(0xFF4A5568))),
         Text(value,
-          style: const TextStyle(
-              fontSize: 12, fontWeight: FontWeight.w600, color: darkText)),
+            style: const TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w600, color: darkText)),
       ],
     );
   }
 
   Widget _buildDeliveryLocationCard(
-    double poolLat,
-    double poolLng,
-    String poolAddress,
-  ) {
+      double poolLat,
+      double poolLng,
+      String poolAddress,
+      ) {
     if (_deliveryAddress == null) {
       return Container(
         padding: const EdgeInsets.all(16),
@@ -1358,8 +1366,10 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
       );
     }
 
-    final bool isOutOfRange =
-        _deliveryDistance != null && _deliveryDistance! > 5.0;
+    final double actualDistance = (_deliveryLat != null && _deliveryLng != null)
+        ? _calculateDistance(poolLat, poolLng, _deliveryLat!, _deliveryLng!)
+        : (_deliveryDistance ?? 0.0);
+    final bool isOutOfRange = actualDistance > 5.0;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -1404,8 +1414,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                 ),
               ),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: isOutOfRange
                       ? AppColors.dangerLight
@@ -1425,21 +1434,19 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                           ? Icons.warning_amber_rounded
                           : Icons.check_circle_outline,
                       size: 13,
-                      color: isOutOfRange
-                          ? AppColors.danger
-                          : AppColors.success,
+                      color:
+                      isOutOfRange ? AppColors.danger : AppColors.success,
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      _deliveryDistance != null
-                          ? '${_deliveryDistance!.toStringAsFixed(1)} km'
+                      _deliveryLat != null
+                          ? '${actualDistance.toStringAsFixed(1)} km'
                           : '-',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
-                        color: isOutOfRange
-                            ? AppColors.danger
-                            : AppColors.success,
+                        color:
+                        isOutOfRange ? AppColors.danger : AppColors.success,
                       ),
                     ),
                   ],
@@ -1495,7 +1502,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Jarak pengantaran melebihi batas maksimal 5 km (${_deliveryDistance!.toStringAsFixed(1)} km). Anda tidak dapat memesan dengan titik ini. Silakan ubah titik atau pilih Ambil Sendiri di Rental.',
+                      'Jarak pengantaran melebihi batas maksimal 5 km (${actualDistance.toStringAsFixed(1)} km). Anda tidak dapat memesan dengan titik ini. Silakan ubah titik atau pilih Ambil Sendiri di Rental.',
                       style: const TextStyle(
                         fontSize: 11,
                         color: AppColors.danger,
@@ -1518,8 +1525,8 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                   ),
                   icon: const Icon(Icons.edit_location_alt_outlined, size: 16),
                   label: const Text('Ubah Titik Peta',
-                      style: TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w600)),
+                      style:
+                      TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: primaryBlue,
                     side: const BorderSide(color: Color(0xFFD0E1FD)),
@@ -1545,8 +1552,8 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                   },
                   icon: const Icon(Icons.explore_outlined, size: 16),
                   label: const Text('Buka di Maps',
-                      style: TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w600)),
+                      style:
+                      TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: darkText,
                     side: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -1562,16 +1569,13 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
           const Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.local_shipping_outlined,
-                  size: 16, color: primaryBlue),
+              Icon(Icons.local_shipping_outlined, size: 16, color: primaryBlue),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Mobil akan diantarkan langsung ke titik ini oleh driver profesional kami sebelum waktu sewa dimulai.',
                   style: TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF4A5568),
-                      height: 1.4),
+                      fontSize: 11, color: Color(0xFF4A5568), height: 1.4),
                 ),
               ),
             ],

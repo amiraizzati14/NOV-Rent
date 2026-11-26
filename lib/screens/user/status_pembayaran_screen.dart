@@ -1,6 +1,8 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../../utils/app_constants.dart';
 
 class StatusPembayaranScreen extends StatefulWidget {
   final String? orderId;
@@ -59,120 +61,111 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
   static const Color ink = Color(0xFF202126);
   static const Color muted = Color(0xFF74798D);
 
-  Map<String, dynamic>? _paymentData;
-  String? _customerName;
-  bool _isLoadingProof = true;
+  String? _currentProofUrl;
+  late String _currentSenderName;
+  late String _currentSenderBank;
+  late String _currentTransferTime;
 
   @override
   void initState() {
     super.initState();
-    _loadPaymentFromFirebase();
+    _currentProofUrl = widget.proofImageUrl;
+    _currentSenderName = widget.senderName;
+    _currentSenderBank = widget.senderBank;
+    _currentTransferTime = widget.transferTime;
+
+    _loadPaymentAndUserData();
   }
 
-  Future<void> _loadPaymentFromFirebase() async {
-    try {
-      final firestore = FirebaseFirestore.instance;
-      final cleanCode = widget.bookingCode.replaceFirst('#', '').trim();
+  Future<void> _loadPaymentAndUserData() async {
+    final needsProof = _currentProofUrl == null || _currentProofUrl!.isEmpty;
+    final needsTime = _currentTransferTime == '-' || _currentTransferTime.isEmpty;
+    final needsSender = _currentSenderName == '-' || _currentSenderName.isEmpty;
 
-      QuerySnapshot paymentSnap;
+    if (!needsProof && !needsTime && !needsSender) return;
+
+    try {
+      QuerySnapshot<Map<String, dynamic>>? pSnap;
+
+      // 1. Cari data di koleksi payments berdasarkan orderId
       if (widget.orderId != null && widget.orderId!.isNotEmpty) {
-        paymentSnap = await firestore
+        pSnap = await FirebaseFirestore.instance
             .collection('payments')
             .where('orderId', isEqualTo: widget.orderId)
             .limit(1)
             .get();
-      } else {
-        paymentSnap = await firestore
+      }
+
+      // 2. Jika tidak ditemukan, coba cari dengan bookingCode
+      if ((pSnap == null || pSnap.docs.isEmpty) && widget.bookingCode.isNotEmpty) {
+        pSnap = await FirebaseFirestore.instance
             .collection('payments')
-            .where('orderNumber', isEqualTo: cleanCode)
+            .where('orderId', isEqualTo: widget.bookingCode)
             .limit(1)
             .get();
       }
 
-      Map<String, dynamic>? foundPayment;
-      if (paymentSnap.docs.isNotEmpty) {
-        final raw = paymentSnap.docs.first.data();
-        if (raw is Map<String, dynamic>) {
-          foundPayment = raw;
-        } else if (raw is Map) {
-          foundPayment = Map<String, dynamic>.from(raw);
+      String? foundUserId;
+
+      // 3. Ambil data payment jika ada
+      if (pSnap != null && pSnap.docs.isNotEmpty) {
+        final pData = pSnap.docs.first.data();
+        final proof = pData['proofImageUrl']?.toString();
+        final ts = pData['created_at'] as Timestamp? ?? pData['createdAt'] as Timestamp?;
+        foundUserId = pData['userId']?.toString();
+
+        if (proof != null && proof.isNotEmpty && (_currentProofUrl == null || _currentProofUrl!.isEmpty)) {
+          _currentProofUrl = proof;
+        }
+
+        if (ts != null && (_currentTransferTime == '-' || _currentTransferTime.isEmpty)) {
+          final dt = ts.toDate();
+          final dStr = AppFormatters.dateWithYear(dt);
+          final hStr = dt.hour.toString().padLeft(2, '0');
+          final mStr = dt.minute.toString().padLeft(2, '0');
+          _currentTransferTime = '$dStr, $hStr:$mStr WIB';
         }
       }
 
-      String? foundUserName;
-      if ((widget.senderName.isEmpty || widget.senderName == '-') &&
-          cleanCode.isNotEmpty) {
-        final orderSnap = await firestore
+      // 4. Cari userId dari dokumen orders jika belum dapat
+      if (foundUserId == null && widget.orderId != null && widget.orderId!.isNotEmpty) {
+        final oDoc = await FirebaseFirestore.instance
             .collection('orders')
-            .where('orderNumber', isEqualTo: cleanCode)
-            .limit(1)
+            .doc(widget.orderId)
             .get();
-        if (orderSnap.docs.isNotEmpty) {
-          final rawOrder = orderSnap.docs.first.data();
-          if (rawOrder is Map) {
-            foundUserName = rawOrder['userName']?.toString();
+        if (oDoc.exists) {
+          foundUserId = oDoc.data()?['userId']?.toString();
+          final oProof = oDoc.data()?['paymentProofUrl']?.toString();
+          if (oProof != null && oProof.isNotEmpty && (_currentProofUrl == null || _currentProofUrl!.isEmpty)) {
+            _currentProofUrl = oProof;
           }
         }
       }
 
-      if (mounted) {
-        setState(() {
-          _paymentData = foundPayment;
-          _customerName = foundUserName;
-          _isLoadingProof = false;
-        });
+      // 5. Ambil nama pengirim dari koleksi users
+      foundUserId ??= FirebaseAuth.instance.currentUser?.uid;
+      if (foundUserId != null && foundUserId.isNotEmpty && (_currentSenderName == '-' || _currentSenderName.isEmpty)) {
+        final uDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(foundUserId)
+            .get();
+        if (uDoc.exists) {
+          final uName = uDoc.data()?['name']?.toString();
+          if (uName != null && uName.isNotEmpty) {
+            _currentSenderName = uName;
+          }
+        }
       }
-    } catch (e) {
-      debugPrint('Gagal mengambil data bukti transfer: $e');
-      if (mounted) {
-        setState(() => _isLoadingProof = false);
+
+      if (_currentSenderName == '-' || _currentSenderName.isEmpty) {
+        _currentSenderName = FirebaseAuth.instance.currentUser?.displayName ?? 'Customer';
       }
+      if (_currentSenderBank == '-' || _currentSenderBank.isEmpty) {
+        _currentSenderBank = 'BCA Transfer';
+      }
+    } catch (_) {
+      // Abaikan error jaringan jika gagal
     }
-  }
-
-  String _formatTimestamp(dynamic rawTs) {
-    if (rawTs is! Timestamp) return '-';
-    final dt = rawTs.toDate();
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
-    ];
-    final day = dt.day.toString().padLeft(2, '0');
-    final month = months[dt.month - 1];
-    final hour = dt.hour.toString().padLeft(2, '0');
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return '$day $month ${dt.year} • $hour:$minute WIB';
-  }
-
-  String get _resolvedProofUrl {
-    if (widget.proofImageUrl != null && widget.proofImageUrl!.isNotEmpty) {
-      return widget.proofImageUrl!;
-    }
-    return _paymentData?['proofImageUrl']?.toString() ?? '';
-  }
-
-  String get _resolvedSenderName {
-    if (widget.senderName.isNotEmpty && widget.senderName != '-') {
-      return widget.senderName;
-    }
-    if (_customerName != null && _customerName!.isNotEmpty) {
-      return _customerName!;
-    }
-    return _paymentData?['accountHolder']?.toString() ?? '-';
-  }
-
-  String get _resolvedBank {
-    if (widget.senderBank.isNotEmpty && widget.senderBank != '-') {
-      return widget.senderBank;
-    }
-    return _paymentData?['bankName']?.toString() ?? '-';
-  }
-
-  String get _resolvedTransferTime {
-    if (widget.transferTime.isNotEmpty && widget.transferTime != '-') {
-      return widget.transferTime;
-    }
-    return _formatTimestamp(_paymentData?['createdAt']);
   }
 
   @override
@@ -195,13 +188,13 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
           icon: const Icon(Icons.arrow_back, color: ink),
           onPressed: () => Navigator.pop(context),
         ),
-        actions: const [
+        actions: [
           Padding(
-            padding: EdgeInsets.only(right: 16),
+            padding: const EdgeInsets.only(right: 16),
             child: CircleAvatar(
               radius: 17,
               backgroundColor: blue,
-              child: Icon(
+              child: const Icon(
                 Icons.person_outline,
                 color: Colors.white,
                 size: 21,
@@ -277,9 +270,9 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
+                    children: const [
                       Text(
                         'Tahapan Pemeriksaan',
                         style: TextStyle(
@@ -288,7 +281,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                         ),
                       ),
                       Text(
-                        '1 Dokumen',
+                        '3 Dokumen',
                         style: TextStyle(
                           fontSize: 11,
                           color: muted,
@@ -298,10 +291,27 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                   ),
                   const SizedBox(height: 13),
                   _documentItem(
-                    Icons.receipt_long_outlined,
-                    'Bukti Transfer',
-                    'Nominal ${widget.totalPayment}',
-                    true,
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Bukti Transfer',
+                    subtitle: 'Nominal ${widget.totalPayment}',
+                    isVerified: false,
+                    isTransfer: true,
+                  ),
+                  const SizedBox(height: 8),
+                  _documentItem(
+                    icon: Icons.badge_outlined,
+                    title: 'KTP Elektronik',
+                    subtitle: 'Terverifikasi di Profil',
+                    isVerified: true,
+                    isTransfer: false,
+                  ),
+                  const SizedBox(height: 8),
+                  _documentItem(
+                    icon: Icons.directions_car_outlined,
+                    title: 'SIM A Aktif',
+                    subtitle: 'Terverifikasi di Profil',
+                    isVerified: true,
+                    isTransfer: false,
                   ),
                 ],
               ),
@@ -353,7 +363,8 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
-                                  content: Text('Kode booking berhasil disalin'),
+                                  content:
+                                  Text('Kode booking berhasil disalin'),
                                 ),
                               );
                             }
@@ -368,9 +379,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                       ],
                     ),
                   ),
-
                   const SizedBox(height: 14),
-
                   Row(
                     children: [
                       ClipRRect(
@@ -413,17 +422,11 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 18),
-
-                  _infoRow(
-                      'Periode Sewa', '${widget.startDate} – ${widget.endDate}'),
+                  _infoRow('Periode Sewa', '${widget.startDate} – ${widget.endDate}'),
                   const SizedBox(height: 9),
-                  _infoRow(
-                      'Durasi', '${widget.duration} (${widget.rentalType})'),
-
+                  _infoRow('Durasi', '${widget.duration} (${widget.rentalType})'),
                   const Divider(height: 24),
-
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -444,7 +447,6 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                       ),
                     ],
                   ),
-
                   const Align(
                     alignment: Alignment.centerRight,
                     child: Text(
@@ -467,9 +469,9 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
+                    children: const [
                       Text(
                         'Rincian Bukti Terkirim',
                         style: TextStyle(
@@ -484,9 +486,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 13),
-
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
@@ -495,14 +495,36 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                     ),
                     child: Row(
                       children: [
-                        const CircleAvatar(
-                          radius: 19,
-                          backgroundColor: Color(0xFFE2E2E8),
-                          child: Icon(
-                            Icons.image_outlined,
-                            color: muted,
+                        // Thumbnail Foto Bukti Pembayaran
+                        if (_currentProofUrl != null && _currentProofUrl!.isNotEmpty)
+                          GestureDetector(
+                            onTap: () => _showProof(context),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                width: 44,
+                                height: 44,
+                                color: const Color(0xFFE2E2E8),
+                                child: Image.network(
+                                  _currentProofUrl!,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const Icon(
+                                    Icons.image_outlined,
+                                    color: muted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          const CircleAvatar(
+                            radius: 19,
+                            backgroundColor: Color(0xFFE2E2E8),
+                            child: Icon(
+                              Icons.image_outlined,
+                              color: muted,
+                            ),
                           ),
-                        ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -517,7 +539,9 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                                 ),
                               ),
                               Text(
-                                '${widget.proofFileSize} • JPG Format',
+                                _currentProofUrl != null && _currentProofUrl!.isNotEmpty
+                                    ? 'Foto Bukti Pembayaran · JPG/PNG'
+                                    : '${widget.proofFileSize} • JPG Format',
                                 style: const TextStyle(
                                   fontSize: 10,
                                   color: muted,
@@ -529,26 +553,18 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                       ],
                     ),
                   ),
-
                   const SizedBox(height: 14),
-
-                  _infoRow('Pengirim', '$_resolvedSenderName ($_resolvedBank)'),
+                  _infoRow('Pengirim', '$_currentSenderName ($_currentSenderBank)'),
                   const SizedBox(height: 9),
-                  _infoRow('Waktu Kirim', _resolvedTransferTime),
-
+                  _infoRow('Waktu Kirim', _currentTransferTime),
                   const SizedBox(height: 14),
-
                   SizedBox(
                     width: double.infinity,
                     height: 47,
                     child: ElevatedButton.icon(
-                      onPressed: _isLoadingProof
-                          ? null
-                          : () => _showProof(context),
+                      onPressed: () => _showProof(context),
                       icon: const Icon(Icons.visibility_outlined, size: 19),
-                      label: Text(_isLoadingProof
-                          ? 'Memuat Bukti...'
-                          : 'Lihat Bukti Transfer'),
+                      label: const Text('Lihat Bukti Transfer'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFDCE5FF),
                         foregroundColor: blue,
@@ -659,12 +675,30 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
     );
   }
 
-  Widget _documentItem(
-      IconData icon,
-      String title,
-      String subtitle,
-      bool isTransfer,
-      ) {
+  Widget _documentItem({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool isVerified,
+    bool isTransfer = false,
+  }) {
+    final Color badgeBg = isVerified
+        ? const Color(0xFFE6F4EA)
+        : const Color(0xFFFFDCC8);
+    final Color badgeText = isVerified
+        ? const Color(0xFF137333)
+        : const Color(0xFF63320E);
+    final Color badgeDot = isVerified
+        ? const Color(0xFF1E8E3E)
+        : orange;
+    final String badgeLabel = isVerified ? 'Terverifikasi' : 'Pemeriksaan';
+    final Color iconBg = isVerified
+        ? const Color(0xFFE6F4EA)
+        : (isTransfer ? const Color(0xFFDCE5FF) : const Color(0xFFE0E4EC));
+    final Color iconColor = isVerified
+        ? const Color(0xFF137333)
+        : (isTransfer ? blue : const Color(0xFF667184));
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       decoration: BoxDecoration(
@@ -675,13 +709,11 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
         children: [
           CircleAvatar(
             radius: 17,
-            backgroundColor: isTransfer
-                ? const Color(0xFFDCE5FF)
-                : const Color(0xFFE0E4EC),
+            backgroundColor: iconBg,
             child: Icon(
               icon,
               size: 17,
-              color: isTransfer ? blue : const Color(0xFF667184),
+              color: iconColor,
             ),
           ),
           const SizedBox(width: 9),
@@ -712,19 +744,24 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
               vertical: 5,
             ),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFDCC8),
+              color: badgeBg,
               borderRadius: BorderRadius.circular(20),
             ),
-            child: const Row(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.circle, size: 7, color: orange),
-                SizedBox(width: 4),
+                Icon(
+                  isVerified ? Icons.check_circle : Icons.circle,
+                  size: isVerified ? 12 : 7,
+                  color: badgeDot,
+                ),
+                const SizedBox(width: 4),
                 Text(
-                  'Pemeriksaan',
+                  badgeLabel,
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF63320E),
+                    color: badgeText,
                   ),
                 ),
               ],
@@ -784,8 +821,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
   }
 
   void _showProof(BuildContext context) {
-    final imageUrl = _resolvedProofUrl;
-    if (imageUrl.isEmpty) {
+    if (_currentProofUrl == null || _currentProofUrl!.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Foto bukti transfer belum tersedia.'),
@@ -799,56 +835,44 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
       builder: (dialogContext) => Dialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        clipBehavior: Clip.antiAlias,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Bukti Transfer',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: ink,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(dialogContext),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
+            AppBar(
+              elevation: 0,
+              backgroundColor: Colors.white,
+              foregroundColor: ink,
+              title: const Text('Bukti Transfer', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              automaticallyImplyLeading: false,
+              actions: [
+                IconButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
             ),
             ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.65,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Image.network(
-                    imageUrl,
-                    fit: BoxFit.contain,
-                    loadingBuilder: (context, child, progress) {
-                      if (progress == null) return child;
-                      return const Padding(
-                        padding: EdgeInsets.all(40),
-                        child: CircularProgressIndicator(color: blue),
-                      );
-                    },
-                    errorBuilder: (_, __, ___) => const Padding(
-                      padding: EdgeInsets.all(25),
-                      child: Text('Gagal memuat bukti transfer.'),
-                    ),
+              constraints: const BoxConstraints(maxHeight: 450),
+              child: InteractiveViewer(
+                child: Image.network(
+                  _currentProofUrl!,
+                  fit: BoxFit.contain,
+                  loadingBuilder: (context, child, progress) {
+                    if (progress == null) return child;
+                    return const SizedBox(
+                      height: 200,
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  },
+                  errorBuilder: (_, __, ___) => const Padding(
+                    padding: EdgeInsets.all(30),
+                    child: Text('Gagal memuat bukti transfer.'),
                   ),
                 ),
               ),
             ),
+            const SizedBox(height: 12),
           ],
         ),
       ),

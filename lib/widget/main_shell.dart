@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class MainShell extends StatelessWidget {
   final Widget child;
@@ -42,69 +41,40 @@ class MainShell extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       body: child,
-      bottomNavigationBar: _buildBottomBar(context),
-    );
-  }
-
-  Widget _buildBottomBar(BuildContext context) {
-    final selectedIndex = _calculateSelectedIndex(context);
-    const items = [
-      (LucideIcons.house, 'Beranda'),
-      (LucideIcons.heart, 'Favorit'),
-      (LucideIcons.fileText, 'Pesanan'),
-      (LucideIcons.userRound, 'Profil'),
-    ];
-
-    return Container(
-      height: 76,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: Color(0xFFE8ECF2))),
-      ),
-      child: Row(
-        children: List.generate(items.length, (index) {
-          final isSelected = selectedIndex == index;
-          final color = isSelected
-              ? const Color(0xFF1557D6)
-              : const Color(0xFF9AAAC0);
-
-          return Expanded(
-            child: InkWell(
-              onTap: () => _onItemTapped(index, context),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    items[index].$1,
-                    size: 20,
-                    color: color,
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    items[index].$2,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 12,
-                      fontWeight: isSelected
-                          ? FontWeight.w700
-                          : FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    width: isSelected ? 8 : 0,
-                    height: isSelected ? 8 : 0,
-                    decoration: BoxDecoration(
-                      color: isSelected ? color : Colors.transparent,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: _calculateSelectedIndex(context),
+        onTap: (index) => _onItemTapped(index, context),
+        type: BottomNavigationBarType.fixed,
+        backgroundColor: Colors.white,
+        selectedItemColor: const Color(0xFF005BCB),
+        unselectedItemColor: const Color(0xFF424858),
+        selectedFontSize: 12,
+        unselectedFontSize: 12,
+        showSelectedLabels: true,
+        showUnselectedLabels: true,
+        elevation: 8,
+        items: const [
+          BottomNavigationBarItem(
+            icon: Icon(Icons.home_outlined),
+            activeIcon: Icon(Icons.home),
+            label: 'Beranda',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.favorite_border),
+            activeIcon: Icon(Icons.favorite),
+            label: 'Favorit',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.receipt_long_outlined),
+            activeIcon: Icon(Icons.receipt_long),
+            label: 'Pesanan',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.person_outline),
+            activeIcon: Icon(Icons.person),
+            label: 'Profil',
+          ),
+        ],
       ),
     );
   }
