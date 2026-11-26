@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:go_router/go_router.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../widget/bantuan_ketentuan_sheets.dart';
 import 'edit_profile_screen.dart';
 
 class AccountScreen extends StatelessWidget {
@@ -39,20 +40,14 @@ class AccountScreen extends StatelessWidget {
     final String defaultName = currentUser.displayName ?? 'Pengguna';
     final String defaultEmail = currentUser.email ?? '-';
 
-    void pending(String label) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$label belum tersedia.')),
-      );
-    }
-
     // Stream profil user dari Firestore
-    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+    return StreamBuilder(
       stream: FirebaseFirestore.instance
           .collection('users')
           .doc(userId)
           .snapshots(),
       builder: (context, userSnapshot) {
-        final userData = userSnapshot.data?.data() ?? {};
+        final userData = userSnapshot.data?.data() ?? <String, dynamic>{};
         final String name = userData['name']?.toString() ?? defaultName;
         final String phone = userData['phone']?.toString() ?? '-';
         final String email = userData['email']?.toString() ?? defaultEmail;
@@ -62,7 +57,7 @@ class AccountScreen extends StatelessWidget {
         final bool isVerified = verificationStatus == 'verified';
 
         // Stream pesanan user dari Firestore untuk hitung Total Sewa & Sewa Aktif
-        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        return StreamBuilder(
           stream: FirebaseFirestore.instance
               .collection('orders')
               .where('userId', isEqualTo: userId)
@@ -105,9 +100,11 @@ class AccountScreen extends StatelessWidget {
                 );
               },
               onNotifications: () => context.push('/notifikasi'),
-              onHelp: () => pending('Pusat bantuan'),
-              onTerms: () => pending('Syarat dan ketentuan'),
-              onPrivacy: () => pending('Kebijakan privasi'),
+              onHelp: () => BantuanKetentuanSheets.showPusatBantuan(context),
+              onTerms: () =>
+                  BantuanKetentuanSheets.showSyaratKetentuan(context),
+              onPrivacy: () =>
+                  BantuanKetentuanSheets.showKebijakanPrivasi(context),
               onLogout: () async {
                 try {
                   await auth.logout();
@@ -129,14 +126,11 @@ class AccountScreen extends StatelessWidget {
   }
 }
 
-/// UI profil NOV Rent. Hubungkan callback ke router dan autentikasi proyek.
 class _AccountView extends StatelessWidget {
   const _AccountView({
-    super.key,
     required this.name,
     required this.phone,
     required this.email,
-    this.avatar,
     this.totalRentals = 0,
     this.activeRentals = 0,
     this.coupons = 0,
@@ -149,17 +143,14 @@ class _AccountView extends StatelessWidget {
     this.onTerms,
     this.onPrivacy,
     this.onLogout,
-    this.onNavigation,
   });
 
   final String name, phone, email;
-  final ImageProvider? avatar;
   final int totalRentals, activeRentals, coupons;
   final bool verified, showBottomNavigation;
   final String verificationStatus;
   final VoidCallback? onEdit, onNotifications;
   final VoidCallback? onHelp, onTerms, onPrivacy, onLogout;
-  final ValueChanged<int>? onNavigation;
 
   static const _blue = Color(0xFF005BCB);
   static const _ink = Color(0xFF202126);
@@ -172,10 +163,10 @@ class _AccountView extends StatelessWidget {
       data: Theme.of(context).copyWith(
         scaffoldBackgroundColor: _background,
         textTheme: Theme.of(context).textTheme.apply(
-              fontFamily: 'Roboto',
-              bodyColor: _ink,
-              displayColor: _ink,
-            ),
+          fontFamily: 'Roboto',
+          bodyColor: _ink,
+          displayColor: _ink,
+        ),
       ),
       child: Scaffold(
         backgroundColor: _background,
@@ -268,50 +259,49 @@ class _AccountView extends StatelessWidget {
     );
   }
 
-  // Header: Judul "Profil", tombol search dan avatar bulat di atas navbar sudah dihapus
   Widget _header() => SizedBox(
-        height: 66,
-        child: Padding(
-          padding: const EdgeInsets.only(left: 20, right: 12),
-          child: Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Profil',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -.5,
+    height: 66,
+    child: Padding(
+      padding: const EdgeInsets.only(left: 20, right: 12),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'Profil',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -.5,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: onNotifications,
+            constraints: const BoxConstraints.tightFor(width: 44),
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.notifications_none,
+                    color: Color(0xFF474D5E)),
+                Positioned(
+                  right: 0,
+                  top: -1,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF1675EE),
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                onPressed: onNotifications,
-                constraints: const BoxConstraints.tightFor(width: 44),
-                icon: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    const Icon(Icons.notifications_none,
-                        color: Color(0xFF474D5E)),
-                    Positioned(
-                      right: 0,
-                      top: -1,
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF1675EE),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 
   Widget _profile() {
     final isPending = verificationStatus == 'pending';
@@ -332,13 +322,10 @@ class _AccountView extends StatelessWidget {
                   color: Color(0xFFF5F7F8),
                   shape: BoxShape.circle,
                 ),
-                child: CircleAvatar(
-                  backgroundImage: avatar,
-                  backgroundColor: const Color(0xFFE1E8EE),
-                  child: avatar == null
-                      ? const Icon(Icons.person,
-                          color: Color(0xFF65768B), size: 38)
-                      : null,
+                child: const CircleAvatar(
+                  backgroundColor: Color(0xFFE1E8EE),
+                  child: Icon(Icons.person,
+                      color: Color(0xFF65768B), size: 38),
                 ),
               ),
               const SizedBox(width: 14),
@@ -410,8 +397,8 @@ class _AccountView extends StatelessWidget {
               color: isVerified
                   ? const Color(0xFFEEF3FF)
                   : (isPending
-                      ? const Color(0xFFFFF7E6)
-                      : const Color(0xFFF5F6F8)),
+                  ? const Color(0xFFFFF7E6)
+                  : const Color(0xFFF5F6F8)),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Row(
@@ -420,8 +407,8 @@ class _AccountView extends StatelessWidget {
                   isVerified
                       ? Icons.verified_user
                       : (isPending
-                          ? Icons.hourglass_top_rounded
-                          : Icons.shield_outlined),
+                      ? Icons.hourglass_top_rounded
+                      : Icons.shield_outlined),
                   color: isVerified
                       ? _blue
                       : (isPending ? const Color(0xFFD46B08) : _muted),
@@ -433,8 +420,8 @@ class _AccountView extends StatelessWidget {
                     isVerified
                         ? 'Terverifikasi KTP & SIM A'
                         : (isPending
-                            ? 'Verifikasi Sedang Ditinjau'
-                            : 'KTP & SIM A belum terverifikasi'),
+                        ? 'Verifikasi Sedang Ditinjau'
+                        : 'KTP & SIM A belum terverifikasi'),
                     style: const TextStyle(
                         fontSize: 12, fontWeight: FontWeight.w500),
                   ),
@@ -458,7 +445,7 @@ class _AccountView extends StatelessWidget {
   }
 
   Widget _stat(IconData icon, String value, String label, Color bg, Color fg,
-          {bool dot = false}) =>
+      {bool dot = false}) =>
       Expanded(
         child: _card(Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
@@ -513,7 +500,7 @@ class _AccountView extends StatelessWidget {
               CircleAvatar(
                 radius: 18,
                 backgroundColor:
-                    danger ? const Color(0xFFFFEFED) : const Color(0xFFF3F4F8),
+                danger ? const Color(0xFFFFEFED) : const Color(0xFFF3F4F8),
                 child: Icon(icon,
                     size: 20, color: danger ? color : const Color(0xFF4A5163)),
               ),
@@ -566,57 +553,54 @@ class _AccountView extends StatelessWidget {
   }
 
   Widget _card(Widget child) => Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: const [
-            BoxShadow(
-                color: Color(0x080D1330), offset: Offset(0, 1), blurRadius: 1)
-          ],
-        ),
-        child: child,
-      );
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      boxShadow: const [
+        BoxShadow(
+            color: Color(0x080D1330), offset: Offset(0, 1), blurRadius: 1)
+      ],
+    ),
+    child: child,
+  );
 
   Widget _navigation() => Container(
-        decoration: const BoxDecoration(
-          color: Color(0xFFF8F7FE),
-          boxShadow: [
-            BoxShadow(
-                color: Color(0x080D1330), blurRadius: 12, offset: Offset(0, -4))
+    decoration: const BoxDecoration(
+      color: Color(0xFFF8F7FE),
+      boxShadow: [
+        BoxShadow(
+            color: Color(0x080D1330), blurRadius: 12, offset: Offset(0, -4))
+      ],
+    ),
+    child: SafeArea(
+      top: false,
+      child: SizedBox(
+        height: 64,
+        child: Row(
+          children: [
+            _navItem(0, Icons.home_outlined, 'Beranda'),
+            _navItem(1, Icons.receipt_long_outlined, 'Riwayat'),
+            _navItem(2, Icons.directions_car_outlined, 'Armada'),
+            _navItem(3, Icons.account_circle_outlined, 'Akun'),
           ],
         ),
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: 64,
-            child: Row(
-              children: [
-                _navItem(0, Icons.home_outlined, 'Beranda'),
-                _navItem(1, Icons.receipt_long_outlined, 'Riwayat'),
-                _navItem(2, Icons.directions_car_outlined, 'Armada'),
-                _navItem(3, Icons.account_circle_outlined, 'Akun'),
-              ],
-            ),
-          ),
-        ),
-      );
+      ),
+    ),
+  );
 
   Widget _navItem(int index, IconData icon, String label) => Expanded(
-        child: InkWell(
-          onTap: onNavigation == null ? null : () => onNavigation!(index),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 23, color: const Color(0xFF474D5E)),
-              const SizedBox(height: 3),
-              Text(label,
-                  style:
-                      const TextStyle(fontSize: 12, color: Color(0xFF474D5E))),
-            ],
-          ),
-        ),
-      );
+    child: Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(icon, size: 23, color: const Color(0xFF474D5E)),
+        const SizedBox(height: 3),
+        Text(label,
+            style:
+            const TextStyle(fontSize: 12, color: Color(0xFF474D5E))),
+      ],
+    ),
+  );
 
   Future<void> _confirmLogout(BuildContext context) async {
     final confirmed = await showDialog<bool>(

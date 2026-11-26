@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 enum NotificationType {
   orderReceived,
@@ -31,31 +32,56 @@ class NotificationItemModel {
       String id,
       Map<String, dynamic> data,
       ) {
-    final Timestamp? ts = data['createdAt'] as Timestamp?;
-
     return NotificationItemModel(
       id: id,
-      title: (data['title'] ?? 'Notifikasi').toString(),
-      message: (data['message'] ?? data['body'] ?? '').toString(),
-      createdAt: ts?.toDate(),
-      type: _parseType((data['type'] ?? 'order').toString()),
-      isRead: data['isRead'] == true,
-      orderId: data['orderId']?.toString(),
+      title: (data['title'] ?? data['judul'] ?? 'Notifikasi').toString(),
+      message: (data['message'] ??
+          data['body'] ??
+          data['description'] ??
+          data['pesan'] ??
+          '')
+          .toString(),
+      createdAt: _parseDateTime(data['createdAt'] ?? data['timestamp']),
+      type: _parseType((data['type'] ?? data['category'] ?? 'order').toString()),
+      isRead: data['isRead'] == true || data['read'] == true,
+      orderId: (data['orderId'] ?? data['orderNumber'])?.toString(),
     );
+  }
+
+  static DateTime? _parseDateTime(dynamic raw) {
+    if (raw is Timestamp) return raw.toDate();
+    if (raw is DateTime) return raw;
+    if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
+    if (raw is String) return DateTime.tryParse(raw);
+    return null;
   }
 
   static NotificationType _parseType(String rawType) {
     switch (rawType.toLowerCase()) {
       case 'payment':
       case 'payment_verified':
+      case 'payment_approved':
       case 'pembayaran':
+      case 'verified':
+      case 'approved':
+      case 'confirmed':
+      case 'success':
         return NotificationType.paymentVerified;
       case 'schedule':
       case 'reminder':
       case 'jadwal':
+      case 'armada':
+      case 'driver':
+      case 'pickup':
+      case 'completed':
+      case 'selesai':
         return NotificationType.scheduleReminder;
       case 'order':
       case 'order_received':
+      case 'order_rejected':
+      case 'rejected':
+      case 'cancelled':
+      case 'pesanan':
       default:
         return NotificationType.orderReceived;
     }
@@ -101,14 +127,28 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
     }
   }
 
-  Future<void> _markSingleAsRead(NotificationItemModel item) async {
-    if (item.isRead) return;
-    try {
-      await _firestore.collection('notifications').doc(item.id).update({
-        'isRead': true,
-      });
-    } catch (e) {
-      debugPrint('Gagal update status baca notifikasi: $e');
+  void _handleBack() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/home');
+    }
+  }
+
+  Future<void> _onTapNotification(NotificationItemModel item) async {
+    if (!item.isRead) {
+      try {
+        await _firestore.collection('notifications').doc(item.id).update({
+          'isRead': true,
+        });
+      } catch (e) {
+        debugPrint('Gagal update status baca notifikasi: $e');
+      }
+    }
+
+    if (!mounted) return;
+    if (item.orderId != null && item.orderId!.isNotEmpty) {
+      context.go('/pesanan');
     }
   }
 
@@ -119,19 +159,42 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
 
     setState(() => _isProcessingBatch = true);
     try {
-      final unreadSnapshot = await _firestore
+      final snapshot = await _firestore
           .collection('notifications')
           .where('userId', isEqualTo: uid)
-          .where('isRead', isEqualTo: false)
           .get();
 
-      if (unreadSnapshot.docs.isEmpty) return;
+      final unreadDocs = snapshot.docs.where((doc) {
+        final data = doc.data();
+        return data['isRead'] != true && data['read'] != true;
+      }).toList();
+
+      if (unreadDocs.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Semua notifikasi sudah dibaca.'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+        return;
+      }
 
       final batch = _firestore.batch();
-      for (final doc in unreadSnapshot.docs) {
+      for (final doc in unreadDocs) {
         batch.update(doc.reference, {'isRead': true});
       }
       await batch.commit();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Semua notifikasi ditandai sudah dibaca.'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -155,13 +218,32 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
           .where('userId', isEqualTo: uid)
           .get();
 
-      if (allSnapshot.docs.isEmpty) return;
+      if (allSnapshot.docs.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Tidak ada notifikasi untuk dihapus.'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+        return;
+      }
 
       final batch = _firestore.batch();
       for (final doc in allSnapshot.docs) {
         batch.delete(doc.reference);
       }
       await batch.commit();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Semua notifikasi berhasil dihapus.'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -223,11 +305,7 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
         toolbarHeight: 64,
         leadingWidth: 64,
         leading: IconButton(
-          onPressed: () {
-            if (Navigator.canPop(context)) {
-              Navigator.pop(context);
-            }
-          },
+          onPressed: _handleBack,
           icon: const Icon(
             Icons.chevron_left_rounded,
             color: _textPrimary,
@@ -268,8 +346,14 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
           ),
         ],
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(
+          preferredSize: const Size.fromHeight(2),
+          child: _isProcessingBatch
+              ? const LinearProgressIndicator(
+            minHeight: 2,
+            color: _primaryBlue,
+            backgroundColor: _softBlue,
+          )
+              : Container(
             height: 1,
             color: const Color(0xFFF1F5F9),
           ),
@@ -280,15 +364,12 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
           Positioned.fill(
             child: uid == null
                 ? _buildEmptyState()
-                : StreamBuilder<QuerySnapshot>(
+                : StreamBuilder(
               stream: _firestore
                   .collection('notifications')
                   .where('userId', isEqualTo: uid)
                   .snapshots(),
-              builder: (
-                  BuildContext context,
-                  AsyncSnapshot<QuerySnapshot> snapshot,
-                  ) {
+              builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(
                     child: CircularProgressIndicator(
@@ -315,19 +396,12 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
                   return _buildEmptyState();
                 }
 
-                final items = docs.map((doc) {
-                  final rawData = doc.data();
-                  final Map<String, dynamic> data =
-                  rawData is Map<String, dynamic>
-                      ? rawData
-                      : Map<String, dynamic>.from(
-                    rawData as Map? ?? {},
-                  );
-                  return NotificationItemModel.fromFirestore(
-                    doc.id,
-                    data,
-                  );
-                }).toList()
+                final items = docs
+                    .map((doc) => NotificationItemModel.fromFirestore(
+                  doc.id,
+                  doc.data(),
+                ))
+                    .toList()
                   ..sort((a, b) {
                     final timeA = a.createdAt ??
                         DateTime.fromMillisecondsSinceEpoch(0);
@@ -343,6 +417,7 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
           if (_isMenuOpen)
             Positioned.fill(
               child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
                 onTap: _closeMenu,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
@@ -550,13 +625,16 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
     final Color accentColor = isPayment ? _successGreen : _primaryBlue;
 
     return GestureDetector(
-      onTap: () => _markSingleAsRead(item),
+      onTap: () => _onTapNotification(item),
       child: Container(
         margin: const EdgeInsets.only(bottom: 14),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(18),
+          border: item.isRead
+              ? null
+              : Border.all(color: const Color(0xFFD0E2FF), width: 1),
           boxShadow: const [
             BoxShadow(
               color: Color(0x0A0F172A),
