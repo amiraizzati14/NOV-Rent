@@ -15,6 +15,69 @@ class PesananScreen extends StatefulWidget {
 class _PesananScreenState extends State<PesananScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
 
+  // Filter tampilan saja: 0 = semua, 1 = lepas kunci, 2 = dengan sopir.
+  int _selectedRentalType = 0;
+
+  // Gunakan aturan jenis sewa yang sama seperti badge pada kartu lama.
+  bool _isWithDriver(Map<String, dynamic> data) {
+    return (data['driverFee'] as num? ?? 0) > 0 ||
+        data['serviceType']?.toString() == 'dengan_sopir';
+  }
+
+  bool _filterByRentalType(Map<String, dynamic> data) {
+    if (_selectedRentalType == 0) return true;
+    final withDriver = _isWithDriver(data);
+    return _selectedRentalType == 2 ? withDriver : !withDriver;
+  }
+
+  Widget _buildRentalTypeFilter() {
+    const labels = ['Semua Jenis', 'Lepas Kunci', 'Dengan Sopir'];
+
+    return Container(
+      height: 56,
+      color: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: List.generate(labels.length, (index) {
+          final selected = _selectedRentalType == index;
+          return Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(right: index == labels.length - 1 ? 0 : 6),
+              child: OutlinedButton(
+                onPressed: () {
+                  if (_selectedRentalType == index) return;
+                  setState(() => _selectedRentalType = index);
+                },
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: selected ? AppColors.primary : Colors.white,
+                  foregroundColor: selected ? Colors.white : AppColors.textDark,
+                  side: BorderSide(
+                    color: selected ? AppColors.primary : AppColors.cardBorder,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  minimumSize: const Size(0, 40),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  textStyle: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                child: Text(
+                  labels[index],
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -172,30 +235,36 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
         ),
         centerTitle: false,
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
-          child: Container(
-            height: 48,
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
-            ),
-            child: TabBar(
-              controller: _tabController,
-              isScrollable: true,
-              labelColor: AppColors.primary,
-              unselectedLabelColor: AppColors.textMuted,
-              labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-              unselectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-              indicatorColor: AppColors.primary,
-              indicatorWeight: 3,
-              tabAlignment: TabAlignment.start,
-              tabs: const [
-                Tab(text: 'Semua'),
-                Tab(text: 'Menunggu'),
-                Tab(text: 'Aktif'),
-                Tab(text: 'Riwayat Selesai'),
-              ],
-            ),
+          preferredSize: const Size.fromHeight(104),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                height: 48,
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
+                ),
+                child: TabBar(
+                  controller: _tabController,
+                  isScrollable: true,
+                  labelColor: AppColors.primary,
+                  unselectedLabelColor: AppColors.textMuted,
+                  labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                  unselectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                  indicatorColor: AppColors.primary,
+                  indicatorWeight: 3,
+                  tabAlignment: TabAlignment.start,
+                  tabs: const [
+                    Tab(text: 'Semua'),
+                    Tab(text: 'Menunggu'),
+                    Tab(text: 'Aktif'),
+                    Tab(text: 'Riwayat Selesai'),
+                  ],
+                ),
+              ),
+              _buildRentalTypeFilter(),
+            ],
           ),
         ),
       ),
@@ -235,7 +304,8 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
             children: List.generate(4, (tabIndex) {
               final filteredDocs = sortedDocs.where((doc) {
                 final status = doc.data()['orderStatus']?.toString() ?? doc.data()['paymentStatus']?.toString();
-                return _filterByTab(status, tabIndex);
+                return _filterByTab(status, tabIndex) &&
+                    _filterByRentalType(doc.data());
               }).toList();
 
               if (filteredDocs.isEmpty) {
@@ -267,6 +337,10 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
     if (tabIndex == 1) message = 'Tidak ada pesanan yang sedang menunggu verifikasi.';
     if (tabIndex == 2) message = 'Tidak ada pesanan mobil yang sedang berjalan.';
     if (tabIndex == 3) message = 'Belum ada riwayat pesanan yang selesai.';
+    if (_selectedRentalType != 0) {
+      final rentalType = _selectedRentalType == 1 ? 'Lepas Kunci' : 'Dengan Sopir';
+      message = 'Tidak ada pesanan $rentalType pada status ini.';
+    }
 
     return Center(
       child: Padding(
@@ -390,7 +464,7 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
     final endDate = (data['endDate'] as Timestamp?)?.toDate();
     final createdAt = ((data['created_at'] ?? data['createdAt']) as Timestamp?)?.toDate();
 
-    final serviceType = (data['driverFee'] as num? ?? 0) > 0 || data['serviceType']?.toString() == 'dengan_sopir'
+    final serviceType = _isWithDriver(data)
         ? 'Dengan Sopir'
         : 'Lepas Kunci';
     final deliveryMethod = data['deliveryMethod']?.toString() == 'diantar' ? 'Diantar' : 'Ambil di Pool';

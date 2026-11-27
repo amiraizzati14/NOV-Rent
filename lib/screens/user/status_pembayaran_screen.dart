@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:go_router/go_router.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../utils/app_constants.dart';
 
 class StatusPembayaranScreen extends StatefulWidget {
@@ -61,6 +63,10 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
   static const Color ink = Color(0xFF202126);
   static const Color muted = Color(0xFF74798D);
 
+  static const Color green = Color(0xFF00966D);
+  late final Stream<Map<String, dynamic>?> _orderStream;
+  late final Stream<Map<String, dynamic>?> _profileStream;
+
   String? _currentProofUrl;
   late String _currentSenderName;
   late String _currentSenderBank;
@@ -74,6 +80,12 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
     _currentSenderBank = widget.senderBank;
     _currentTransferTime = widget.transferTime;
 
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    _orderStream = _watchOrder(uid);
+    _profileStream = uid == null
+        ? Stream<Map<String, dynamic>?>.value(null)
+        : FirebaseFirestore.instance.collection('users').doc(uid)
+        .snapshots().map((doc) => doc.data());
     _loadPaymentAndUserData();
   }
 
@@ -164,12 +176,123 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
         _currentSenderBank = 'BCA Transfer';
       }
     } catch (_) {
-      // Abaikan error jaringan jika gagal
+      // Pertahankan data awal jika pembacaan gagal.
+    } finally {
+      if (mounted) setState(() {});
+    }
+  }
+
+  // Gunakan field dan koleksi yang sudah dipakai PesananScreen.
+  // Tidak menulis apa pun ke Firestore.
+  Stream<Map<String, dynamic>?> _watchOrder(String? uid) {
+    if (uid == null) return Stream<Map<String, dynamic>?>.value(null);
+    final id = widget.orderId;
+    final orders = FirebaseFirestore.instance.collection('orders');
+    if (id != null && id.isNotEmpty) {
+      return orders.doc(id).snapshots().map((doc) {
+        final data = doc.data();
+        return data != null && data['userId'] == uid ? data : null;
+      });
+    }
+    // Fallback untuk pemanggil lama yang hanya mengirim bookingCode.
+    String normalize(String value) => value.trim().replaceFirst('#', '').toUpperCase();
+    return orders.where('userId', isEqualTo: uid).snapshots().map((query) {
+      final code = normalize(widget.bookingCode);
+      if (code.isEmpty) return null;
+      for (final doc in query.docs) {
+        if (normalize(doc.data()['orderNumber']?.toString() ?? '') == code) {
+          return doc.data();
+        }
+      }
+      return null;
+    });
+  }
+
+  String _status(dynamic value) => value?.toString().trim().toLowerCase() ?? '';
+
+  bool _approved(Map<String, dynamic> order) {
+    final orderStatus = _status(order['orderStatus']);
+    final paymentStatus = _status(order['paymentStatus']);
+    const approved = {'confirmed', 'lunas', 'aktif', 'active', 'selesai', 'completed'};
+    const blocked = {'dibatalkan', 'cancelled', 'canceled', 'rejected', 'menunggu_pembayaran', 'pending_payment'};
+    if (blocked.contains(orderStatus) || blocked.contains(paymentStatus)) return false;
+    // Sama dengan status terkonfirmasi pada PesananScreen yang lama.
+    return approved.contains(orderStatus) ||
+        (orderStatus.isEmpty && approved.contains(paymentStatus));
+  }
+
+  bool _cancelled(Map<String, dynamic> order) {
+    const statuses = {'dibatalkan', 'cancelled', 'canceled', 'rejected'};
+    return statuses.contains(_status(order['orderStatus'])) ||
+        statuses.contains(_status(order['paymentStatus']));
+  }
+
+  bool _withDriver(Map<String, dynamic> order) {
+    final fee = order['driverFee'];
+    final service = _status(order['serviceType']);
+    return (fee is num && fee > 0) || service == 'dengan_sopir' ||
+        (service.isEmpty && widget.rentalType.toLowerCase().contains('sopir'));
+  }
+
+  void _goHome() {
+    if (widget.onHome != null) {
+      widget.onHome!();
+    } else {
+      context.go('/home');
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<Map<String, dynamic>?>(
+      stream: _orderStream,
+      builder: (context, orderSnap) {
+        if (orderSnap.hasError) {
+          return _statusNotice('Status belum dapat dimuat', 'Periksa koneksi lalu buka kembali detail pesanan.', Icons.cloud_off_outlined);
+        }
+        if (orderSnap.connectionState == ConnectionState.waiting && !orderSnap.hasData) {
+          return _statusNotice('Memuat status pembayaran...', '', null);
+        }
+        final order = orderSnap.data;
+        if (order == null) {
+          return _statusNotice('Pesanan belum ditemukan', 'Buka kembali detail dari halaman Pesanan Saya.', Icons.info_outline);
+        }
+        if (_cancelled(order)) {
+          return _statusNotice('Pesanan dibatalkan', order['rejectionReason']?.toString() ?? 'Silakan periksa detail pesanan atau hubungi admin.', Icons.cancel_outlined);
+        }
+        return StreamBuilder<Map<String, dynamic>?>(
+          stream: _profileStream,
+          builder: (context, profileSnap) {
+            final profile = profileSnap.data;
+            final kyc = _status(profile?['verificationStatus']) == 'verified';
+            if (_approved(order)) {
+              return _buildApproved(order, kyc);
+            }
+            return _buildPending(kyc);
+          },
+        );
+      },
+    );
+  }
+
+  Widget _statusNotice(String title, String subtitle, IconData? icon) {
+    return Scaffold(
+      backgroundColor: background,
+      appBar: AppBar(title: const Text('Status Pembayaran'), backgroundColor: background),
+      body: Center(child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (icon == null) const CircularProgressIndicator(color: blue)
+          else Icon(icon, size: 48, color: muted),
+          const SizedBox(height: 16),
+          Text(title, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+          if (subtitle.isNotEmpty) ...[const SizedBox(height: 8), Text(subtitle, textAlign: TextAlign.center)],
+        ]),
+      )),
+    );
+  }
+
+  Widget _buildPending(bool kyc) {
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
@@ -301,16 +424,16 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                   _documentItem(
                     icon: Icons.badge_outlined,
                     title: 'KTP Elektronik',
-                    subtitle: 'Terverifikasi di Profil',
-                    isVerified: true,
+                    subtitle: kyc ? 'Terverifikasi di Profil' : 'Status KYC belum terverifikasi',
+                    isVerified: kyc,
                     isTransfer: false,
                   ),
                   const SizedBox(height: 8),
                   _documentItem(
                     icon: Icons.directions_car_outlined,
                     title: 'SIM A Aktif',
-                    subtitle: 'Terverifikasi di Profil',
-                    isVerified: true,
+                    subtitle: kyc ? 'Terverifikasi di Profil' : 'Status KYC belum terverifikasi',
+                    isVerified: kyc,
                     isTransfer: false,
                   ),
                 ],
@@ -642,7 +765,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
             ),
 
             TextButton(
-              onPressed: widget.onHome ?? () => Navigator.pop(context),
+              onPressed: _goHome,
               child: const Text(
                 'Kembali ke Beranda',
                 style: TextStyle(
@@ -656,6 +779,270 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
       ),
     );
   }
+
+  Widget _buildApproved(Map<String, dynamic> order, bool kyc) {
+    final withDriver = _withDriver(order);
+    final delivered = _status(order['deliveryMethod']) == 'diantar';
+    final completed = {'selesai', 'completed'}.contains(_status(order['orderStatus']));
+    final active = {'aktif', 'active'}.contains(_status(order['orderStatus']));
+    final booking = order['orderNumber']?.toString() ?? widget.bookingCode;
+    final total = order['grandTotal'] is num
+        ? AppFormatters.rupiah(order['grandTotal'] as num) : widget.totalPayment;
+    final bank = order['paymentBank']?.toString() ?? _currentSenderBank;
+    final approvedAt = order['paymentVerifiedAt'] ?? order['confirmedAt'] ?? order['verifiedAt'];
+    String? acceptedTime;
+    if (approvedAt is Timestamp) {
+      final dt = approvedAt.toDate().toUtc().add(const Duration(hours: 7));
+      acceptedTime = '${AppFormatters.dateWithYear(dt)}, ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')} WIB';
+    }
+    final start = order['startDate'];
+    final end = order['endDate'];
+    final startLabel = start is Timestamp ? AppFormatters.dateWithYear(start.toDate()) : widget.startDate;
+    final endLabel = end is Timestamp ? AppFormatters.dateWithYear(end.toDate()) : widget.endDate;
+    return Scaffold(
+      backgroundColor: background,
+      appBar: AppBar(
+        backgroundColor: background, elevation: 0, centerTitle: false,
+        leading: IconButton(icon: const Icon(Icons.arrow_back, color: ink), onPressed: () => Navigator.maybePop(context)),
+        title: const Text('Status Pembayaran', style: TextStyle(color: ink, fontSize: 17, fontWeight: FontWeight.bold)),
+        actions: const [Padding(padding: EdgeInsets.only(right: 16), child: CircleAvatar(radius: 17, backgroundColor: blue, child: Icon(Icons.person_outline, color: Colors.white, size: 21)))],
+      ),
+      body: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          child: Column(children: [
+            Container(
+              width: 64, height: 64,
+              decoration: const BoxDecoration(color: Color(0xFFD5EEE8), shape: BoxShape.circle),
+              child: const Center(child: CircleAvatar(radius: 23, backgroundColor: green, child: Icon(Icons.check_rounded, color: Colors.white, size: 31))),
+            ),
+            const SizedBox(height: 14),
+            Text(kyc ? 'Pembayaran & Dokumen Terverifikasi' : 'Pembayaran Terverifikasi',
+                textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: ink)),
+            const SizedBox(height: 6),
+            Text(completed ? 'Penyewaan Anda telah selesai.' : active ? (withDriver ? 'Perjalanan Anda sedang berlangsung.' : 'Penyewaan Anda sedang berlangsung.') : (withDriver ? 'Pembayaran disetujui. Informasi sopir dan keberangkatan menunggu konfirmasi admin.' : 'Pembayaran Anda telah disetujui admin.'),
+                textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: muted)),
+            const SizedBox(height: 10),
+            _pill(acceptedTime == null ? 'ACC • Disetujui admin' : 'ACC • $acceptedTime', const Color(0xFFE1F1ED), green),
+            const SizedBox(height: 20),
+            _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.verified_user_outlined, color: blue, size: 18),
+                const SizedBox(width: 7),
+                const Expanded(child: Text('Status Verifikasi Berkas', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold))),
+                _pill(kyc ? 'Lengkap 3/3' : 'KYC belum valid', const Color(0xFFE1F1ED), kyc ? green : orange),
+              ]),
+              const Divider(height: 22),
+              _documentItem(icon: Icons.receipt_long_outlined, title: 'Bukti Transfer $bank', subtitle: 'Nominal $total disetujui admin', isVerified: true, isTransfer: true),
+              const SizedBox(height: 9),
+              _documentItem(icon: Icons.badge_outlined, title: 'e-KTP Identitas Penyewa', subtitle: kyc ? 'KYC akun disetujui admin' : 'Status KYC belum terverifikasi', isVerified: kyc),
+              const SizedBox(height: 9),
+              _documentItem(icon: Icons.directions_car_outlined, title: withDriver ? 'SIM A Penyewa (KYC)' : 'SIM A Pengemudi', subtitle: kyc ? 'KYC akun disetujui admin' : 'Status KYC belum terverifikasi', isVerified: kyc),
+            ])),
+            const SizedBox(height: 18),
+            // Tiket digital: QR berisi kode booking, bukan token otorisasi.
+            Container(
+              width: double.infinity,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE5E5ED)), boxShadow: const [BoxShadow(color: Color(0x080D1330), blurRadius: 5, offset: Offset(0, 2))]),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(
+                  color: blue, padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+                  child: Row(children: [
+                    const Icon(Icons.confirmation_number_outlined, color: Colors.white, size: 18), const SizedBox(width: 8),
+                    Expanded(child: Text(withDriver ? 'DIGITAL RENTAL PASS · SOPIR' : 'DIGITAL RENTAL PASS', style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700, letterSpacing: .5))),
+                    _pill('LUNAS', const Color(0xFF387AC9), Colors.white),
+                  ]),
+                ),
+                Container(
+                  color: const Color(0xFFF3F3F8), padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+                  child: Row(children: [
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('Kode Booking', style: TextStyle(fontSize: 11, color: muted)),
+                      Text(booking, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: ink)),
+                    ])),
+                    TextButton.icon(onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: booking));
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kode booking berhasil disalin')));
+                    }, icon: const Icon(Icons.copy, size: 15), label: const Text('Salin'), style: TextButton.styleFrom(backgroundColor: Colors.white, foregroundColor: blue)),
+                  ]),
+                ),
+                Padding(padding: const EdgeInsets.all(15), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(width: 80, height: 66, child: _carImage())),
+                    const SizedBox(width: 12),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      _pill(withDriver ? 'Dengan Sopir' : 'Lepas Kunci', const Color(0xFFE4EFFC), blue),
+                      const SizedBox(height: 4),
+                      Text(widget.carName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: ink)),
+                      Text('Tahun ${widget.carYear} • ${widget.transmission}', style: const TextStyle(fontSize: 11, color: muted)),
+                    ])),
+                  ]),
+                  const SizedBox(height: 14),
+                  Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFF3F3F8), borderRadius: BorderRadius.circular(12)),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(child: _dateBlock(withDriver ? 'Mulai perjalanan' : delivered ? 'Mulai sewa' : 'Ambil', startLabel, '')),
+                        const SizedBox(width: 12),
+                        Expanded(child: _dateBlock(withDriver ? 'Akhir perjalanan' : 'Kembali', endLabel, widget.duration)),
+                      ])),
+                  const SizedBox(height: 18),
+                  if (booking.trim().isNotEmpty) ...[
+                    Center(child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(border: Border.all(color: const Color(0xFFE5E5ED)), borderRadius: BorderRadius.circular(12)),
+                        child: QrImageView(data: booking, version: QrVersions.auto, size: 132, backgroundColor: Colors.white))),
+                    const SizedBox(height: 9),
+                    Center(child: Text(withDriver ? 'Tunjukkan kode booking atau QR kepada sopir atau petugas sebelum perjalanan.' : 'Tunjukkan kode booking atau QR kepada petugas.', textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: muted))),
+                  ],
+                  const SizedBox(height: 20),
+                  const Divider(color: Color(0xFFE5E5ED)),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('Total Biaya Sewa', style: TextStyle(fontSize: 11, color: muted)),
+                      Text('Lunas via $bank', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: green)),
+                    ])),
+                    Flexible(child: Text(total, textAlign: TextAlign.right, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: ink))),
+                  ]),
+                ])),
+              ]),
+            ),
+            const SizedBox(height: 18),
+            if (withDriver) ...[
+              _buildDriverInfo(order, startLabel, endLabel, active: active, completed: completed),
+              const SizedBox(height: 18),
+            ],
+            _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(withDriver ? 'Panduan Perjalanan' : delivered ? 'Panduan Serah Terima Mobil' : 'Panduan Pengambilan Mobil', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: ink)),
+              const SizedBox(height: 15),
+              _guide(Icons.location_on_outlined, withDriver ? 'Konfirmasi titik keberangkatan' : delivered ? 'Konfirmasi lokasi pengantaran' : 'Datang ke pool sesuai jadwal', withDriver ? 'Pastikan lokasi dan jam keberangkatan bersama admin sesuai metode layanan.' : 'Pastikan lokasi dan waktu serah terima dikonfirmasi oleh admin.'),
+              const Divider(height: 24),
+              _guide(Icons.badge_outlined, withDriver ? 'Siapkan identitas penyewa' : 'Bawa e-KTP & SIM A asli', withDriver ? 'Tunjukkan identitas jika diminta petugas.' : 'Siapkan dokumen untuk pemeriksaan fisik oleh petugas.'),
+              const Divider(height: 24),
+              _guide(withDriver ? Icons.confirmation_number_outlined : Icons.checklist_rounded, withDriver ? 'Tunjukkan Rental Pass' : 'Inspeksi bersama petugas', withDriver ? 'Cocokkan kode booking dan kendaraan bersama sopir atau petugas sebelum berangkat.' : 'Periksa kondisi kendaraan dan lakukan serah terima kunci.'),
+            ])),
+            const SizedBox(height: 14),
+            if (_currentProofUrl != null && _currentProofUrl!.isNotEmpty)
+              TextButton.icon(onPressed: () => _showProof(context), icon: const Icon(Icons.visibility_outlined), label: const Text('Lihat Bukti Transfer')),
+            const SizedBox(height: 8),
+            SizedBox(width: double.infinity, height: 50, child: ElevatedButton(onPressed: _goHome, style: ElevatedButton.styleFrom(backgroundColor: blue, foregroundColor: Colors.white, shape: const StadiumBorder()), child: const Text('Kembali ke Beranda'))),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  // Khusus pesanan dengan sopir. Hanya membaca field yang sudah ada.
+  // Data identitas sopir tidak diasumsikan sebagai data KYC penyewa.
+  Widget _buildDriverInfo(
+      Map<String, dynamic> order,
+      String startLabel,
+      String endLabel, {
+        required bool active,
+        required bool completed,
+      }) {
+    final method = _status(order['deliveryMethod']);
+    final methodLabel = method == 'diantar'
+        ? 'Diantar'
+        : method == 'ambil' || method == 'ambil_di_pool' || method == 'pool'
+        ? 'Ambil di Pool' : 'Konfirmasi dengan admin';
+    final statusLabel = completed
+        ? 'Perjalanan selesai'
+        : active ? 'Perjalanan berlangsung' : 'Menunggu informasi sopir';
+    final statusColor = active || completed ? green : orange;
+    final statusBg = active || completed
+        ? const Color(0xFFE1F1ED) : const Color(0xFFFFF3E0);
+    return _card(Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(children: [
+          Icon(Icons.person_outline_rounded, color: blue, size: 21),
+          SizedBox(width: 8),
+          Expanded(child: Text('Informasi Sopir', style: TextStyle(
+            fontSize: 16, fontWeight: FontWeight.bold, color: ink,
+          ))),
+        ]),
+        const SizedBox(height: 14),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF3F3F8),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const CircleAvatar(
+              radius: 25, backgroundColor: Color(0xFFE4EFFC),
+              child: Icon(Icons.person_outline_rounded, size: 28, color: blue),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Layanan Dengan Sopir', style: TextStyle(
+                fontWeight: FontWeight.bold, color: ink, fontSize: 14,
+              )),
+              const SizedBox(height: 5),
+              _pill(statusLabel, statusBg, statusColor),
+              const SizedBox(height: 7),
+              Text(completed || active
+                  ? 'Detail identitas dan kontak sopir dapat dikonfirmasi kepada admin.'
+                  : 'Konfirmasi nama, kontak sopir, dan jam keberangkatan kepada admin sebelum perjalanan.',
+                style: const TextStyle(fontSize: 12, height: 1.4, color: muted),
+              ),
+            ])),
+          ]),
+        ),
+        const SizedBox(height: 16),
+        const Text('Jadwal Perjalanan', style: TextStyle(
+          fontSize: 14, fontWeight: FontWeight.bold, color: ink,
+        )),
+        const SizedBox(height: 12),
+        _infoRow('Tanggal mulai', startLabel),
+        const SizedBox(height: 10),
+        _infoRow('Tanggal akhir', endLabel),
+        const SizedBox(height: 10),
+        _infoRow('Durasi', widget.duration),
+        const SizedBox(height: 10),
+        _infoRow('Metode layanan', methodLabel),
+        if (!active && !completed) ...[
+          const Divider(height: 26),
+          const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.info_outline, size: 17, color: blue),
+            SizedBox(width: 8),
+            Expanded(child: Text(
+              'Waktu dan titik keberangkatan mengikuti konfirmasi admin. Pembayaran lunas tidak berarti sopir telah ditugaskan.',
+              style: TextStyle(color: muted, fontSize: 11, height: 1.45),
+            )),
+          ]),
+        ],
+      ],
+    ));
+  }
+
+  Widget _pill(String value, Color bg, Color fg) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+    child: Text(value, style: TextStyle(color: fg, fontSize: 10, fontWeight: FontWeight.w600)),
+  );
+
+  Widget _dateBlock(String label, String value, String extra) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Text(label, style: const TextStyle(color: muted, fontSize: 11)),
+    const SizedBox(height: 2),
+    Text(value, style: const TextStyle(color: ink, fontSize: 14, fontWeight: FontWeight.bold)),
+    if (extra.isNotEmpty) Text(extra, style: const TextStyle(color: blue, fontSize: 11)),
+  ],
+  );
+
+  Widget _guide(IconData icon, String title, String desc) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start, children: [
+    CircleAvatar(radius: 15, backgroundColor: const Color(0xFFE4EFFC), child: Icon(icon, size: 17, color: blue)),
+    const SizedBox(width: 11),
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: const TextStyle(color: ink, fontWeight: FontWeight.w600, fontSize: 13)),
+      const SizedBox(height: 3),
+      Text(desc, style: const TextStyle(color: muted, fontSize: 11, height: 1.4)),
+    ])),
+  ],
+  );
 
   Widget _carImage() {
     if (widget.carImage.isEmpty) {
@@ -691,7 +1078,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
     final Color badgeDot = isVerified
         ? const Color(0xFF1E8E3E)
         : orange;
-    final String badgeLabel = isVerified ? 'Terverifikasi' : 'Pemeriksaan';
+    final String badgeLabel = isVerified ? (isTransfer ? 'Lunas' : 'Valid') : 'Pemeriksaan';
     final Color iconBg = isVerified
         ? const Color(0xFFE6F4EA)
         : (isTransfer ? const Color(0xFFDCE5FF) : const Color(0xFFE0E4EC));
