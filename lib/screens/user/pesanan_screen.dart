@@ -81,7 +81,7 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
   }
 
   @override
@@ -90,10 +90,25 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
     super.dispose();
   }
 
+  // Status tampilan: penolakan dokumen bukan pembatalan pesanan.
+  String _displayStatus(Map<String, dynamic> data) {
+    final review = data['documentReviewStatus']?.toString().trim().toLowerCase();
+    if (review == 'rejected') return 'perlu_diperbaiki';
+    return data['orderStatus']?.toString() ??
+        data['paymentStatus']?.toString() ?? 'menunggu_verifikasi';
+  }
+
   // Helper status badge color & text
   Map<String, dynamic> _getStatusConfig(String? status) {
     final s = status?.toLowerCase() ?? 'menunggu_verifikasi';
     switch (s) {
+      case 'perlu_diperbaiki':
+        return {
+          'text': 'Perlu Diperbaiki',
+          'bg': AppColors.dangerLight,
+          'color': AppColors.danger,
+          'icon': Icons.error_outline_rounded,
+        };
       case 'menunggu_pembayaran':
       case 'pending_payment':
         return {
@@ -165,9 +180,11 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
             s == 'menunggu_verifikasi' ||
             s == 'pending_verification' ||
             s == 'pending';
-      case 2: // Aktif / Dikonfirmasi
+      case 2: // Perlu Diperbaiki
+        return s == 'perlu_diperbaiki';
+      case 3: // Aktif / Dikonfirmasi
         return s == 'confirmed' || s == 'lunas' || s == 'aktif' || s == 'active';
-      case 3: // Selesai / Batal
+      case 4: // Selesai / Batal
         return s == 'selesai' || s == 'completed' || s == 'dibatalkan' || s == 'cancelled' || s == 'rejected';
       default:
         return true;
@@ -248,6 +265,7 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
                 child: TabBar(
                   controller: _tabController,
                   isScrollable: true,
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 10),
                   labelColor: AppColors.primary,
                   unselectedLabelColor: AppColors.textMuted,
                   labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
@@ -258,8 +276,9 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
                   tabs: const [
                     Tab(text: 'Semua'),
                     Tab(text: 'Menunggu'),
+                    Tab(text: 'Perlu Diperbaiki'),
                     Tab(text: 'Aktif'),
-                    Tab(text: 'Riwayat Selesai'),
+                    Tab(text: 'Selesai'),
                   ],
                 ),
               ),
@@ -301,9 +320,9 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
 
           return TabBarView(
             controller: _tabController,
-            children: List.generate(4, (tabIndex) {
+            children: List.generate(5, (tabIndex) {
               final filteredDocs = sortedDocs.where((doc) {
-                final status = doc.data()['orderStatus']?.toString() ?? doc.data()['paymentStatus']?.toString();
+                final status = _displayStatus(doc.data());
                 return _filterByTab(status, tabIndex) &&
                     _filterByRentalType(doc.data());
               }).toList();
@@ -335,8 +354,9 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
   Widget _buildEmptyState(int tabIndex) {
     String message = 'Kamu belum memiliki pesanan aktif.';
     if (tabIndex == 1) message = 'Tidak ada pesanan yang sedang menunggu verifikasi.';
-    if (tabIndex == 2) message = 'Tidak ada pesanan mobil yang sedang berjalan.';
-    if (tabIndex == 3) message = 'Belum ada riwayat pesanan yang selesai.';
+    if (tabIndex == 2) message = 'Tidak ada pesanan yang perlu diperbaiki.';
+    if (tabIndex == 3) message = 'Tidak ada pesanan mobil yang sedang berjalan.';
+    if (tabIndex == 4) message = 'Belum ada riwayat pesanan yang selesai.';
     if (_selectedRentalType != 0) {
       final rentalType = _selectedRentalType == 1 ? 'Lepas Kunci' : 'Dengan Sopir';
       message = 'Tidak ada pesanan $rentalType pada status ini.';
@@ -470,7 +490,7 @@ class _PesananScreenState extends State<PesananScreen> with SingleTickerProvider
     final deliveryMethod = data['deliveryMethod']?.toString() == 'diantar' ? 'Diantar' : 'Ambil di Pool';
 
     final paymentStatus = data['orderStatus']?.toString() ?? data['paymentStatus']?.toString() ?? 'menunggu_verifikasi';
-    final statusConfig = _getStatusConfig(paymentStatus);
+    final statusConfig = _getStatusConfig(_displayStatus(data));
 
     return Container(
       decoration: BoxDecoration(

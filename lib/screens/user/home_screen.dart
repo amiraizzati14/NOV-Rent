@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:go_router/go_router.dart';
@@ -49,11 +50,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final firstDate = isStart
         ? today
         : (_startDate ?? today).add(
-            const Duration(days: 1),
-          );
+      const Duration(days: 1),
+    );
 
     final initialDate =
-        isStart ? (_startDate ?? today) : (_endDate ?? firstDate);
+    isStart ? (_startDate ?? today) : (_endDate ?? firstDate);
 
     final selected = await showDatePicker(
       context: context,
@@ -169,9 +170,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _carImage(
-    String url, {
-    double height = 150,
-  }) {
+      String url, {
+        double height = 150,
+      }) {
     if (url.isEmpty) {
       return Container(
         height: height,
@@ -287,13 +288,13 @@ class _HomeScreenState extends State<HomeScreen> {
               onPressed: _isLoading ? null : _searchCars,
               icon: _isLoading
                   ? const SizedBox(
-                      height: 16,
-                      width: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
+                height: 16,
+                width: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
                   : const Icon(Icons.search, size: 17),
               label: Text(
                 _isLoading ? 'Mencari Mobil...' : 'Cari Mobil Tersedia',
@@ -360,86 +361,86 @@ class _HomeScreenState extends State<HomeScreen> {
         onTap: () => _showCarDetail(car),
         child: popular
             ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Stack(children: [
-                  _carImage(image, height: 108),
-                  Positioned(
-                      top: 10,
-                      left: 10,
-                      child: Row(children: [
-                        _badge(year, Colors.white, const Color(0xFF747C8B)),
-                        const SizedBox(width: 5),
-                        _badge('🔥 Populer', const Color(0xFFFFF3E8),
-                            const Color(0xFFD76200)),
-                      ])),
-                ]),
-                Padding(
-                    padding: const EdgeInsets.all(10),
+          Stack(children: [
+            _carImage(image, height: 108),
+            Positioned(
+                top: 10,
+                left: 10,
+                child: Row(children: [
+                  _badge(year, Colors.white, const Color(0xFF747C8B)),
+                  const SizedBox(width: 5),
+                  _badge('🔥 Populer', const Color(0xFFFFF3E8),
+                      const Color(0xFFD76200)),
+                ])),
+          ]),
+          Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                        (data['category'] ?? 'Mobil pilihan')
+                            .toString()
+                            .toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 10,
+                            letterSpacing: .7,
+                            color: Color(0xFF747C8B))),
+                    const SizedBox(height: 5),
+                    Text(name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: dark)),
+                    const SizedBox(height: 7),
+                    Wrap(spacing: 12, runSpacing: 4, children: [
+                      _infoItem(Icons.settings_outlined,
+                          (data['transmission'] ?? '-').toString()),
+                      _infoItem(Icons.people_outline,
+                          "${data['capacity'] ?? '-'} Kursi"),
+                    ]),
+                    const SizedBox(height: 8),
+                    const Text('Mulai dari',
+                        style: TextStyle(
+                            fontSize: 10, color: Color(0xFF747C8B))),
+                    Row(children: [
+                      Expanded(
+                          child: Text.rich(
+                              TextSpan(children: [
+                                TextSpan(
+                                    text: price,
+                                    style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        color: blue)),
+                                const TextSpan(
+                                    text: ' /hari',
+                                    style: TextStyle(
+                                        fontSize: 10,
+                                        color: Color(0xFF747C8B))),
+                              ]),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis)),
+                      const CircleAvatar(
+                          radius: 16,
+                          backgroundColor: Color(0xFFEAF2FF),
+                          child: Icon(Icons.arrow_forward,
+                              size: 19, color: blue)),
+                    ]),
+                  ])),
+        ])
+            : Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                              (data['category'] ?? 'Mobil pilihan')
-                                  .toString()
-                                  .toUpperCase(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 10,
-                                  letterSpacing: .7,
-                                  color: Color(0xFF747C8B))),
-                          const SizedBox(height: 5),
-                          Text(name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: dark)),
-                          const SizedBox(height: 7),
-                          Wrap(spacing: 12, runSpacing: 4, children: [
-                            _infoItem(Icons.settings_outlined,
-                                (data['transmission'] ?? '-').toString()),
-                            _infoItem(Icons.people_outline,
-                                "${data['capacity'] ?? '-'} Kursi"),
-                          ]),
-                          const SizedBox(height: 8),
-                          const Text('Mulai dari',
-                              style: TextStyle(
-                                  fontSize: 10, color: Color(0xFF747C8B))),
-                          Row(children: [
-                            Expanded(
-                                child: Text.rich(
-                                    TextSpan(children: [
-                                      TextSpan(
-                                          text: price,
-                                          style: const TextStyle(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w700,
-                                              color: blue)),
-                                      const TextSpan(
-                                          text: ' /hari',
-                                          style: TextStyle(
-                                              fontSize: 10,
-                                              color: Color(0xFF747C8B))),
-                                    ]),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis)),
-                            const CircleAvatar(
-                                radius: 16,
-                                backgroundColor: Color(0xFFEAF2FF),
-                                child: Icon(Icons.arrow_forward,
-                                    size: 19, color: blue)),
-                          ]),
-                        ])),
-              ])
-            : Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(children: [
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
                           Text(name,
                               style: const TextStyle(
                                   fontSize: 15,
@@ -456,16 +457,16 @@ class _HomeScreenState extends State<HomeScreen> {
                           _infoItem(Icons.people_outline,
                               "${data['capacity'] ?? '-'} Kursi"),
                         ])),
-                    const SizedBox(width: 12),
-                    ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: SizedBox(
-                            width: 115, child: _carImage(image, height: 80))),
-                  ]),
-                  const SizedBox(height: 12),
-                  Row(children: [
-                    Expanded(
-                        child: Text.rich(TextSpan(children: [
+                const SizedBox(width: 12),
+                ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: SizedBox(
+                        width: 115, child: _carImage(image, height: 80))),
+              ]),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                    child: Text.rich(TextSpan(children: [
                       TextSpan(
                           text: price,
                           style: const TextStyle(
@@ -475,36 +476,36 @@ class _HomeScreenState extends State<HomeScreen> {
                       const TextSpan(
                           text: ' /hari', style: TextStyle(fontSize: 10)),
                     ]))),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                        onPressed: () => _showCarDetail(car),
-                        style: FilledButton.styleFrom(
-                            backgroundColor: blue,
-                            foregroundColor: Colors.white,
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 13)),
-                        child: const Text('Pilih & Detail →',
-                            style: TextStyle(fontSize: 11))),
-                  ]),
-                ])),
+                const SizedBox(width: 8),
+                FilledButton(
+                    onPressed: () => _showCarDetail(car),
+                    style: FilledButton.styleFrom(
+                        backgroundColor: blue,
+                        foregroundColor: Colors.white,
+                        padding:
+                        const EdgeInsets.symmetric(horizontal: 13)),
+                    child: const Text('Pilih & Detail →',
+                        style: TextStyle(fontSize: 11))),
+              ]),
+            ])),
       ),
     );
   }
 
   Widget _badge(String label, Color background, Color foreground) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-        decoration: BoxDecoration(
-            color: background, borderRadius: BorderRadius.circular(20)),
-        child: Text(label, style: TextStyle(fontSize: 10, color: foreground)),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+    decoration: BoxDecoration(
+        color: background, borderRadius: BorderRadius.circular(20)),
+    child: Text(label, style: TextStyle(fontSize: 10, color: foreground)),
+  );
 
   // ==========================================
   // DETAIL MOBIL
   // ==========================================
 
   void _showCarDetail(
-    QueryDocumentSnapshot<Map<String, dynamic>> car,
-  ) {
+      QueryDocumentSnapshot<Map<String, dynamic>> car,
+      ) {
     context.push('/detail/${car.id}');
   }
 
@@ -517,7 +518,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return const Padding(
           padding: EdgeInsets.all(24),
           child:
-              Center(child: Text('Belum ada mobil dengan status tersedia.')));
+          Center(child: Text('Belum ada mobil dengan status tersedia.')));
     }
     // Khusus mobil yang memiliki status isPopular == true
     final popular = _cars.where((car) {
@@ -543,7 +544,7 @@ class _HomeScreenState extends State<HomeScreen> {
           height: 118 + 146 * MediaQuery.textScalerOf(context).scale(1),
           child: LayoutBuilder(builder: (context, constraints) {
             final width =
-                (constraints.maxWidth * .72).clamp(215.0, 255.0).toDouble();
+            (constraints.maxWidth * .72).clamp(215.0, 255.0).toDouble();
             return ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: popular.length,
@@ -621,18 +622,32 @@ class _HomeScreenState extends State<HomeScreen> {
                       size: 24,
                       color: dark,
                     ),
-                    Positioned(
-                      right: 1,
-                      top: 1,
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF2B5CFF),
-                          shape: BoxShape.circle,
+                    if (FirebaseAuth.instance.currentUser != null)
+                      Positioned(
+                        right: -5,
+                        top: -5,
+                        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                          stream: _db.collection('notifications')
+                              .where('userId', isEqualTo: FirebaseAuth.instance.currentUser!.uid)
+                              .snapshots(),
+                          builder: (context, snapshot) {
+                            if (snapshot.hasError || !snapshot.hasData) {
+                              return const SizedBox.shrink();
+                            }
+                            final count = snapshot.data!.docs.where((doc) {
+                              final data = doc.data();
+                              return data['isRead'] != true && data['read'] != true;
+                            }).length;
+                            if (count == 0) return const SizedBox.shrink();
+                            return Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                              decoration: BoxDecoration(color: blue, borderRadius: BorderRadius.circular(10)),
+                              child: Text(count > 99 ? '99+' : '$count',
+                                  style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                            );
+                          },
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),

@@ -13,7 +13,7 @@ class VerificationScreen extends StatefulWidget {
   final String carId;
   final Future<void> Function(Map<String, XFile> files)? onContinue;
   final Future<void> Function(Map<String, XFile> files, bool agreed)?
-      onSaveDraft;
+  onSaveDraft;
 
   @override
   State<VerificationScreen> createState() => _VerificationScreenState();
@@ -28,7 +28,8 @@ class _VerificationScreenState extends State<VerificationScreen> {
   bool _agreed = false;
   bool _busy = false;
   String _busyText = '';
-  bool get _complete => _files.length == 3 && _agreed;
+  bool get _complete =>
+      _files.containsKey('ktp') && _files.containsKey('sim') && _agreed;
 
   void _message(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -37,7 +38,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
     final source = await showModalBottomSheet<ImageSource>(
         context: context,
         builder: (sheet) => SafeArea(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
               ListTile(
                   leading: const Icon(Icons.camera_alt_outlined),
                   title: const Text('Ambil foto'),
@@ -139,28 +140,19 @@ class _VerificationScreenState extends State<VerificationScreen> {
         folder: 'verifications/${user.uid}',
       );
 
-      if (mounted) setState(() => _busyText = 'Mengunggah Foto Selfie...');
-
-      // 3. Upload Selfie
-      final selfieUrl = await CloudinaryService.uploadImage(
-        file: _files['selfie']!,
-        folder: 'verifications/${user.uid}',
-      );
-
       if (mounted) setState(() => _busyText = 'Menyimpan data...');
 
-      // 4. Update data pengguna di Firestore pada collection users/{uid}
+      // 3. Update data pengguna di Firestore pada collection users/{uid}
       await FirebaseFirestore.instance.collection('users').doc(user.uid).update({
         'ktpUrl': ktpUrl,
         'simUrl': simUrl,
-        'selfieUrl': selfieUrl,
         'verificationStatus': 'pending',
         'verificationSubmittedAt': FieldValue.serverTimestamp(),
       });
 
       if (!mounted) return;
 
-      // 5. Tampilkan dialog sukses
+      // 4. Tampilkan dialog sukses
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
@@ -175,7 +167,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
           ),
           content: const Text(
             'Dokumen identitasmu berhasil diunggah dan sedang dalam peninjauan oleh tim admin. '
-            'Kamu bisa melanjutkan penyewaan setelah dokumen disetujui.',
+                'Kamu bisa melanjutkan penyewaan setelah dokumen disetujui.',
             style: TextStyle(fontSize: 13, height: 1.5),
           ),
           actions: [
@@ -229,14 +221,14 @@ class _VerificationScreenState extends State<VerificationScreen> {
         const SizedBox(width: 8),
         Expanded(
             child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title,
-              style:
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title,
+                  style:
                   const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-          Text(subtitle,
-              style: const TextStyle(
-                  fontSize: 11, color: muted, letterSpacing: .25)),
-        ])),
+              Text(subtitle,
+                  style: const TextStyle(
+                      fontSize: 11, color: muted, letterSpacing: .25)),
+            ])),
         Container(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
             decoration: BoxDecoration(
@@ -327,87 +319,80 @@ class _VerificationScreenState extends State<VerificationScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xFFF9F8FE),
+    appBar: AppBar(
         backgroundColor: const Color(0xFFF9F8FE),
-        appBar: AppBar(
-            backgroundColor: const Color(0xFFF9F8FE),
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            titleSpacing: 0,
-            title: const Text('Proses Verifikasi Lepas Kunci',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-            actions: [
-              IconButton(
-                  tooltip: 'Informasi verifikasi',
-                  icon: const Icon(Icons.info_outline, size: 21),
-                  onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (dialog) => AlertDialog(
-                              title: const Text('Verifikasi identitas'),
-                              content: const Text(
-                                  'Lengkapi ketiga foto dan pernyataan untuk '
-                                  'melanjutkan. Pemilihan foto belum mengirim dokumen ke server.'),
-                              actions: [
-                                TextButton(
-                                    onPressed: () => Navigator.pop(dialog),
-                                    child: const Text('Mengerti'))
-                              ]))),
-            ]),
-        body: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-            children: [
-              Container(
-                  margin: const EdgeInsets.fromLTRB(12, 0, 12, 28),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                      color: const Color(0xFFEAF0FA),
-                      borderRadius: BorderRadius.circular(9)),
-                  child: const Row(children: [
-                    Icon(Icons.verified_user_outlined, color: blue, size: 19),
-                    SizedBox(width: 8),
-                    Expanded(
-                        child: Text(
-                            'Lengkapi dokumen identitas untuk proses '
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        titleSpacing: 0,
+        title: const Text('Proses Verifikasi Lepas Kunci',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        actions: [
+          IconButton(
+              tooltip: 'Informasi verifikasi',
+              icon: const Icon(Icons.info_outline, size: 21),
+              onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (dialog) => AlertDialog(
+                      title: const Text('Verifikasi identitas'),
+                      content: const Text(
+                          'Lengkapi foto e-KTP, SIM A, dan pernyataan untuk '
+                              'melanjutkan. Pemilihan foto belum mengirim dokumen ke server.'),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(dialog),
+                            child: const Text('Mengerti'))
+                      ]))),
+        ]),
+    body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+        children: [
+          Container(
+              margin: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                  color: const Color(0xFFEAF0FA),
+                  borderRadius: BorderRadius.circular(9)),
+              child: const Row(children: [
+                Icon(Icons.verified_user_outlined, color: blue, size: 19),
+                SizedBox(width: 8),
+                Expanded(
+                    child: Text(
+                        'Lengkapi dokumen identitas untuk proses '
                             'verifikasi penyewaan lepas kunci.',
-                            style: TextStyle(
-                                fontSize: 11, color: Color(0xFF465166))))
-                  ])),
-              _document(
-                  'ktp',
-                  'e-KTP',
-                  'Kartu Tanda Penduduk Republik Indonesia',
-                  'Ketuk untuk Unggah Foto e-KTP',
-                  Icons.badge_outlined,
-                  'Pastikan data identitas terbaca'),
-              _document(
-                  'sim',
-                  'SIM A Pengemudi',
-                  'Surat Izin Mengemudi Kendaraan Roda 4',
-                  'Ketuk untuk Unggah Foto SIM A',
-                  Icons.directions_car_outlined,
-                  'Masa berlaku SIM masih aktif'),
-              _document(
-                  'selfie',
-                  'Foto Selfie Dengan e-KTP',
-                  'Foto tampak depan dengan memegang KTP',
-                  'Ketuk untuk Unggah Foto Selfie',
-                  Icons.face_outlined,
-                  'Wajah dan e-KTP terlihat jelas'),
-              _card(Padding(
-                  padding: const EdgeInsets.all(13),
-                  child: Column(children: [
-                    const Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          CircleAvatar(
-                              radius: 18,
-                              backgroundColor: Color(0xFFEAF2FF),
-                              child: Icon(Icons.lock_outline,
-                                  color: blue, size: 21)),
-                          SizedBox(width: 9),
-                          Expanded(
-                              child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
+                        style: TextStyle(
+                            fontSize: 11, color: Color(0xFF465166))))
+              ])),
+          _document(
+              'ktp',
+              'e-KTP',
+              'Kartu Tanda Penduduk Republik Indonesia',
+              'Ketuk untuk Unggah Foto e-KTP',
+              Icons.badge_outlined,
+              'Pastikan data identitas terbaca'),
+          _document(
+              'sim',
+              'SIM A Pengemudi',
+              'Surat Izin Mengemudi Kendaraan Roda 4',
+              'Ketuk untuk Unggah Foto SIM A',
+              Icons.directions_car_outlined,
+              'Masa berlaku SIM masih aktif'),
+          _card(Padding(
+              padding: const EdgeInsets.all(13),
+              child: Column(children: [
+                const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      CircleAvatar(
+                          radius: 18,
+                          backgroundColor: Color(0xFFEAF2FF),
+                          child: Icon(Icons.lock_outline,
+                              color: blue, size: 21)),
+                      SizedBox(width: 9),
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
                                 Text('Panduan Foto Dokumen',
                                     style: TextStyle(
                                         fontSize: 16,
@@ -420,100 +405,100 @@ class _VerificationScreenState extends State<VerificationScreen> {
                                         height: 1.5,
                                         color: muted))
                               ])),
-                        ]),
-                    const SizedBox(height: 16),
-                    Row(children: [
-                      _tip(Icons.blur_off, 'Tidak Buram'),
-                      const SizedBox(width: 8),
-                      _tip(Icons.flare, 'Bebas Kilau Flash'),
-                      const SizedBox(width: 8),
-                      _tip(Icons.crop_free, '4 Sudut Jelas')
                     ]),
-                  ]))),
-              const SizedBox(height: 14),
-              Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                      color: const Color(0xFFF4F4F9),
-                      borderRadius: BorderRadius.circular(14)),
-                  child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                            width: 26,
-                            height: 28,
-                            child: Checkbox(
-                                value: _agreed,
-                                activeColor: blue,
-                                onChanged: _busy
-                                    ? null
-                                    : (value) => setState(
-                                        () => _agreed = value ?? false))),
-                        const SizedBox(width: 8),
-                        const Expanded(
-                            child: Text(
-                                'Saya menyatakan dengan sebenar-benarnya '
+                const SizedBox(height: 16),
+                Row(children: [
+                  _tip(Icons.blur_off, 'Tidak Buram'),
+                  const SizedBox(width: 8),
+                  _tip(Icons.flare, 'Bebas Kilau Flash'),
+                  const SizedBox(width: 8),
+                  _tip(Icons.crop_free, '4 Sudut Jelas')
+                ]),
+              ]))),
+          const SizedBox(height: 14),
+          Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                  color: const Color(0xFFF4F4F9),
+                  borderRadius: BorderRadius.circular(14)),
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                        width: 26,
+                        height: 28,
+                        child: Checkbox(
+                            value: _agreed,
+                            activeColor: blue,
+                            onChanged: _busy
+                                ? null
+                                : (value) => setState(
+                                    () => _agreed = value ?? false))),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                        child: Text(
+                            'Saya menyatakan dengan sebenar-benarnya '
                                 'bahwa identitas e-KTP dan SIM A di atas adalah milik saya pribadi, '
                                 'masih berlaku sah, dan siap menunjukkan fisik aslinya saat '
                                 'serah terima kendaraan.',
-                                style: TextStyle(fontSize: 11, height: 1.45))),
-                      ])),
-            ]),
-        bottomNavigationBar: Container(
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-            child: SafeArea(
-                top: false,
-                child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SizedBox(
-                          height: 48,
-                          child: ElevatedButton(
-                              onPressed:
-                                  _complete && !_busy ? () => _submit() : null,
-                              style: ElevatedButton.styleFrom(
-                                  backgroundColor: blue,
-                                  foregroundColor: Colors.white,
-                                  disabledBackgroundColor:
-                                      const Color(0xFFECF2FF),
-                                  disabledForegroundColor:
-                                      const Color(0xFF626A7A),
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12))),
-                              child: _busy
-                                  ? Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                                color: Colors.white)),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          _busyText.isNotEmpty
-                                              ? _busyText
-                                              : 'Memproses...',
-                                          style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                              color: Colors.white),
-                                        ),
-                                      ],
-                                    )
-                                  : const Text('Lanjutkan →',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.w600)))),
-                      TextButton(
-                          onPressed: _busy ? null : () => _submit(draft: true),
-                          child: const Text('▣ Simpan Draf & Lengkapi Nanti',
-                              style: TextStyle(fontSize: 11, color: muted))),
-                    ]))),
-      );
+                            style: TextStyle(fontSize: 11, height: 1.45))),
+                  ])),
+        ]),
+    bottomNavigationBar: Container(
+        color: Colors.white,
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+        child: SafeArea(
+            top: false,
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                      height: 48,
+                      child: ElevatedButton(
+                          onPressed:
+                          _complete && !_busy ? () => _submit() : null,
+                          style: ElevatedButton.styleFrom(
+                              backgroundColor: blue,
+                              foregroundColor: Colors.white,
+                              disabledBackgroundColor:
+                              const Color(0xFFECF2FF),
+                              disabledForegroundColor:
+                              const Color(0xFF626A7A),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12))),
+                          child: _busy
+                              ? Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white)),
+                              const SizedBox(width: 8),
+                              Text(
+                                _busyText.isNotEmpty
+                                    ? _busyText
+                                    : 'Memproses...',
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white),
+                              ),
+                            ],
+                          )
+                              : const Text('Lanjutkan →',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w600)))),
+                  TextButton(
+                      onPressed: _busy ? null : () => _submit(draft: true),
+                      child: const Text('▣ Simpan Draf & Lengkapi Nanti',
+                          style: TextStyle(fontSize: 11, color: muted))),
+                ]))),
+  );
 }
 
 class _DashedBorder extends CustomPainter {

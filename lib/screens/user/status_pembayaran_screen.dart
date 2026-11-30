@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../services/cloudinary_service.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -67,7 +69,119 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
   late final Stream<Map<String, dynamic>?> _orderStream;
   late final Stream<Map<String, dynamic>?> _profileStream;
 
+  bool _resubmitting = false;
+  final Map<String, XFile> _replacementFiles = {};
   String? _currentProofUrl;
+
+  Future<void> _resubmitDocuments(Map<String, dynamic> order) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final id = widget.orderId;
+    if (uid == null || id == null || id.isEmpty || _resubmitting) return;
+    final fields = _rejectedFields(order);
+    if (fields.isEmpty || fields.any((f) => !_replacementFiles.containsKey(f))) return;
+    setState(() => _resubmitting = true);
+    try {
+      final urls = <String, dynamic>{};
+      for (final field in fields) {
+        urls[field] = await CloudinaryService.uploadImage(
+            file: _replacementFiles[field]!, folder: field == 'paymentProofUrl' ? 'payments/$uid' : 'verifications/$uid');
+      }
+      final db = FirebaseFirestore.instance;
+      final ref = db.collection('orders').doc(id);
+      final paymentDocs = fields.contains('paymentProofUrl') ? await db.collection('payments').where('orderId', isEqualTo: id).get() : null;
+      if (paymentDocs != null && paymentDocs.docs.length != 1) throw StateError('Data pembayaran tidak unik.');
+      final paymentRef = paymentDocs?.docs.single.reference;
+      await db.runTransaction((tx) async {
+        final snap = await tx.get(ref);
+        final current = snap.data();
+        if (current == null || current['userId'] != uid ||
+            current['documentReviewStatus'] != 'rejected' ||
+            current['documentRejectedAt'] != order['documentRejectedAt']) {
+          throw StateError('Status dokumen telah berubah.');
+        }
+        if (paymentRef != null) {
+          final payment = await tx.get(paymentRef);
+          if (payment.data()?['userId'] != uid || payment.data()?['orderId'] != id) throw StateError('Data pembayaran tidak sesuai.');
+          tx.update(paymentRef, {'proofImageUrl': urls['paymentProofUrl'], 'status': 'pending', 'updatedAt': FieldValue.serverTimestamp()});
+        }
+        final identityUrls = Map<String, dynamic>.from(urls)..remove('paymentProofUrl');
+        if (identityUrls.isNotEmpty) tx.update(db.collection('users').doc(uid), {
+          ...identityUrls, 'verificationStatus': 'pending',
+          'verificationSubmittedAt': FieldValue.serverTimestamp(),
+        });
+        tx.update(ref, {...urls, if (paymentRef != null) 'paymentStatus': 'menunggu_pembayaran', 'documentReviewStatus': 'pending',
+          'documentResubmittedAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp()});
+      });
+      if (urls.containsKey('paymentProofUrl')) _currentProofUrl = urls['paymentProofUrl'] as String;
+      _replacementFiles.clear();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Dokumen dikirim ulang. Menunggu pemeriksaan admin.')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Gagal mengirim dokumen. Periksa koneksi dan izin Firestore.')));
+    } finally {
+      if (mounted) setState(() => _resubmitting = false);
+    }
+  }
+
+  List<String> _rejectedFields(Map<String, dynamic> order) {
+    final raw = order['rejectedDocuments'];
+    if (raw is! List) return [];
+    return ['paymentProofUrl', 'ktpUrl', if (!_withDriver(order)) 'simUrl']
+        .where((field) => raw.contains(field)).toList();
+  }
+
+  bool _isRejected(Map<String, dynamic> order, String field) =>
+      order['documentReviewStatus'] == 'rejected' && _rejectedFields(order).contains(field);
+
+  Widget _replacementButton(String field, String label) {
+    final selected = _replacementFiles[field];
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: _resubmitting ? null : () async {
+          try {
+            final file = await ImagePicker().pickImage(source: ImageSource.gallery);
+            if (file == null || !mounted) return;
+            if (await file.length() > 10 * 1024 * 1024) {
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Maksimal 10 MB.')));
+              return;
+            }
+            if (mounted) setState(() => _replacementFiles[field] = file);
+          } catch (_) {
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gagal memilih foto.')));
+          }
+        },
+        icon: Icon(selected == null ? Icons.upload_file_outlined : Icons.check_circle_outline, size: 17),
+        label: Text(selected?.name ?? label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: blue,
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: Color(0xFFD1DBEA)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+      ),
+    );
+  }
+
+  Widget _replacementActions(Map<String, dynamic> order) {
+    final fields = _rejectedFields(order);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 14),
+      const Text('Alasan penolakan', style: TextStyle(color: Color(0xFFB42318), fontSize: 12, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 4),
+      Text(order['documentRejectionReason']?.toString() ?? 'Silakan perbaiki dokumen.', style: const TextStyle(color: muted, fontSize: 12)),
+      const SizedBox(height: 12),
+      ElevatedButton(
+        style: ElevatedButton.styleFrom(backgroundColor: blue, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9))),
+        onPressed: _resubmitting || fields.isEmpty || widget.orderId == null || fields.any((f) => !_replacementFiles.containsKey(f)) ? null : () => _resubmitDocuments(order),
+        child: Text(_resubmitting ? 'Mengunggah...' : 'Kirim Ulang Dokumen'),
+      ),
+      if (widget.orderId == null) const Text('Buka kembali detail pesanan dengan ID pesanan.'),
+    ]);
+  }
+
   late String _currentSenderName;
   late String _currentSenderBank;
   late String _currentTransferTime;
@@ -214,7 +328,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
     final orderStatus = _status(order['orderStatus']);
     final paymentStatus = _status(order['paymentStatus']);
     const approved = {'confirmed', 'lunas', 'aktif', 'active', 'selesai', 'completed'};
-    const blocked = {'dibatalkan', 'cancelled', 'canceled', 'rejected', 'menunggu_pembayaran', 'pending_payment'};
+    const blocked = {'dibatalkan', 'cancelled', 'canceled', 'ditolak', 'rejected', 'menunggu_pembayaran', 'pending_payment'};
     if (blocked.contains(orderStatus) || blocked.contains(paymentStatus)) return false;
     // Sama dengan status terkonfirmasi pada PesananScreen yang lama.
     return approved.contains(orderStatus) ||
@@ -222,7 +336,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
   }
 
   bool _cancelled(Map<String, dynamic> order) {
-    const statuses = {'dibatalkan', 'cancelled', 'canceled', 'rejected'};
+    const statuses = {'dibatalkan', 'cancelled', 'canceled', 'ditolak', 'rejected'};
     return statuses.contains(_status(order['orderStatus'])) ||
         statuses.contains(_status(order['paymentStatus']));
   }
@@ -230,7 +344,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
   bool _withDriver(Map<String, dynamic> order) {
     final fee = order['driverFee'];
     final service = _status(order['serviceType']);
-    return (fee is num && fee > 0) || service == 'dengan_sopir' ||
+    return order['withDriver'] == true || order['needsDriver'] == true || (fee is num && fee > 0) || service == 'dengan_sopir' || service == 'dengan sopir' ||
         (service.isEmpty && widget.rentalType.toLowerCase().contains('sopir'));
   }
 
@@ -264,11 +378,11 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
           stream: _profileStream,
           builder: (context, profileSnap) {
             final profile = profileSnap.data;
-            final kyc = _status(profile?['verificationStatus']) == 'verified';
-            if (_approved(order)) {
+            final kyc = _status(profile?['verificationStatus']) == 'verified' && order['documentReviewStatus'] != 'rejected' && order['documentReviewStatus'] != 'pending';
+            if (_approved(order) && order['documentReviewStatus'] != 'rejected' && order['documentReviewStatus'] != 'pending') {
               return _buildApproved(order, kyc);
             }
-            return _buildPending(kyc);
+            return _buildPending(order, kyc);
           },
         );
       },
@@ -292,7 +406,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
     );
   }
 
-  Widget _buildPending(bool kyc) {
+  Widget _buildPending(Map<String, dynamic> order, bool kyc) {
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
@@ -347,10 +461,10 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
             ),
             const SizedBox(height: 16),
 
-            const Text(
-              'Menunggu Persetujuan Admin',
+            Text(
+              order['documentReviewStatus'] == 'rejected' ? 'Dokumen Perlu Diperbaiki' : 'Menunggu Persetujuan Admin',
               textAlign: TextAlign.center,
-              style: TextStyle(
+              style: const TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.bold,
                 color: ink,
@@ -395,8 +509,8 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: const [
-                      Text(
+                    children: [
+                      const Text(
                         'Tahapan Pemeriksaan',
                         style: TextStyle(
                           fontSize: 16,
@@ -404,7 +518,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                         ),
                       ),
                       Text(
-                        '3 Dokumen',
+                        _withDriver(order) ? '2 Dokumen' : '3 Dokumen',
                         style: TextStyle(
                           fontSize: 11,
                           color: muted,
@@ -416,26 +530,35 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                   _documentItem(
                     icon: Icons.receipt_long_outlined,
                     title: 'Bukti Transfer',
-                    subtitle: 'Nominal ${widget.totalPayment}',
-                    isVerified: false,
+                    isRejected: _isRejected(order, 'paymentProofUrl'),
+                    replacement: _isRejected(order, 'paymentProofUrl') ? _replacementButton('paymentProofUrl', 'Upload Ulang Bukti Transfer') : null,
+                    subtitle: _rejectedFields(order).contains('paymentProofUrl') && order['documentReviewStatus'] == 'rejected' ? 'Ditolak — unggah ulang' : 'Nominal ${widget.totalPayment}',
+                    isVerified: {'sudah dibayar', 'paid', 'lunas'}.contains(_status(order['paymentStatus'])),
                     isTransfer: true,
                   ),
                   const SizedBox(height: 8),
                   _documentItem(
                     icon: Icons.badge_outlined,
                     title: 'KTP Elektronik',
-                    subtitle: kyc ? 'Terverifikasi di Profil' : 'Status KYC belum terverifikasi',
+                    isRejected: _isRejected(order, 'ktpUrl'),
+                    replacement: _isRejected(order, 'ktpUrl') ? _replacementButton('ktpUrl', 'Upload Ulang KTP') : null,
+                    subtitle: _rejectedFields(order).contains('ktpUrl') && order['documentReviewStatus'] == 'rejected' ? 'Ditolak — unggah ulang' : (kyc ? 'Terverifikasi di Profil' : 'Status KYC belum terverifikasi'),
                     isVerified: kyc,
                     isTransfer: false,
                   ),
-                  const SizedBox(height: 8),
-                  _documentItem(
-                    icon: Icons.directions_car_outlined,
-                    title: 'SIM A Aktif',
-                    subtitle: kyc ? 'Terverifikasi di Profil' : 'Status KYC belum terverifikasi',
-                    isVerified: kyc,
-                    isTransfer: false,
-                  ),
+                  if (!_withDriver(order)) ...[
+                    const SizedBox(height: 8),
+                    _documentItem(
+                      icon: Icons.directions_car_outlined,
+                      title: 'SIM A Aktif',
+                      isRejected: _isRejected(order, 'simUrl'),
+                      replacement: _isRejected(order, 'simUrl') ? _replacementButton('simUrl', 'Upload Ulang SIM') : null,
+                      subtitle: _rejectedFields(order).contains('simUrl') && order['documentReviewStatus'] == 'rejected' ? 'Ditolak — unggah ulang' : (kyc ? 'Terverifikasi di Profil' : 'Status KYC belum terverifikasi'),
+                      isVerified: kyc,
+                      isTransfer: false,
+                    ),
+                  ],
+                  if (order['documentReviewStatus'] == 'rejected') _replacementActions(order),
                 ],
               ),
             ),
@@ -586,6 +709,12 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
             ),
 
             const SizedBox(height: 16),
+
+            if (_withDriver(order)) ...[
+              _buildDriverInfo(order, widget.startDate, widget.endDate,
+                  active: false, completed: false),
+              const SizedBox(height: 16),
+            ],
 
             // RINCIAN BUKTI TRANSFER
             _card(
@@ -838,7 +967,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
               const SizedBox(height: 9),
               _documentItem(icon: Icons.badge_outlined, title: 'e-KTP Identitas Penyewa', subtitle: kyc ? 'KYC akun disetujui admin' : 'Status KYC belum terverifikasi', isVerified: kyc),
               const SizedBox(height: 9),
-              _documentItem(icon: Icons.directions_car_outlined, title: withDriver ? 'SIM A Penyewa (KYC)' : 'SIM A Pengemudi', subtitle: kyc ? 'KYC akun disetujui admin' : 'Status KYC belum terverifikasi', isVerified: kyc),
+              if (!withDriver) _documentItem(icon: Icons.directions_car_outlined, title: 'SIM A Pengemudi', subtitle: kyc ? 'KYC akun disetujui admin' : 'Status KYC belum terverifikasi', isVerified: kyc),
             ])),
             const SizedBox(height: 18),
             // Tiket digital: QR berisi kode booking, bukan token otorisasi.
@@ -940,17 +1069,17 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
         required bool active,
         required bool completed,
       }) {
+    final raw = order['driverSnapshot'];
+    final driver = raw is Map ? raw : const <String, dynamic>{};
+    final name = driver['name']?.toString().trim() ?? '';
+    final phone = driver['phone']?.toString().trim() ?? '';
+    final photo = (driver['photoUrl'] ?? driver['photo'])?.toString().trim() ?? '';
+    final assigned = (order['driverId']?.toString().trim() ?? '').isNotEmpty;
+    final ready = assigned && name.isNotEmpty;
     final method = _status(order['deliveryMethod']);
-    final methodLabel = method == 'diantar'
-        ? 'Diantar'
-        : method == 'ambil' || method == 'ambil_di_pool' || method == 'pool'
-        ? 'Ambil di Pool' : 'Konfirmasi dengan admin';
-    final statusLabel = completed
-        ? 'Perjalanan selesai'
-        : active ? 'Perjalanan berlangsung' : 'Menunggu informasi sopir';
-    final statusColor = active || completed ? green : orange;
-    final statusBg = active || completed
-        ? const Color(0xFFE1F1ED) : const Color(0xFFFFF3E0);
+    final statusLabel = completed ? 'Perjalanan selesai'
+        : active ? 'Perjalanan berlangsung'
+        : ready ? 'Sopir telah ditugaskan' : 'Menunggu penugasan sopir';
     return _card(Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -958,61 +1087,44 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
           Icon(Icons.person_outline_rounded, color: blue, size: 21),
           SizedBox(width: 8),
           Expanded(child: Text('Informasi Sopir', style: TextStyle(
-            fontSize: 16, fontWeight: FontWeight.bold, color: ink,
-          ))),
+              fontSize: 16, fontWeight: FontWeight.bold, color: ink))),
         ]),
         const SizedBox(height: 14),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF3F3F8),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const CircleAvatar(
-              radius: 25, backgroundColor: Color(0xFFE4EFFC),
-              child: Icon(Icons.person_outline_rounded, size: 28, color: blue),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Layanan Dengan Sopir', style: TextStyle(
-                fontWeight: FontWeight.bold, color: ink, fontSize: 14,
-              )),
-              const SizedBox(height: 5),
-              _pill(statusLabel, statusBg, statusColor),
-              const SizedBox(height: 7),
-              Text(completed || active
-                  ? 'Detail identitas dan kontak sopir dapat dikonfirmasi kepada admin.'
-                  : 'Konfirmasi nama, kontak sopir, dan jam keberangkatan kepada admin sebelum perjalanan.',
-                style: const TextStyle(fontSize: 12, height: 1.4, color: muted),
-              ),
-            ])),
-          ]),
-        ),
-        const SizedBox(height: 16),
-        const Text('Jadwal Perjalanan', style: TextStyle(
-          fontSize: 14, fontWeight: FontWeight.bold, color: ink,
-        )),
+        Row(children: [
+          ClipOval(child: SizedBox(width: 56, height: 56,
+              child: ready && photo.isNotEmpty
+                  ? Image.network(photo, fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const Icon(Icons.person, color: blue))
+                  : const CircleAvatar(backgroundColor: Color(0xFFE4EFFC),
+                  child: Icon(Icons.person_outline, color: blue)))),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(ready ? name : 'Sopir belum tersedia', style: const TextStyle(
+                fontSize: 15, fontWeight: FontWeight.bold, color: ink)),
+            const SizedBox(height: 4),
+            if (ready && phone.isNotEmpty)
+              Text(phone, style: const TextStyle(color: muted, fontSize: 12)),
+            const SizedBox(height: 5),
+            _pill(statusLabel, ready ? const Color(0xFFE1F1ED) : const Color(0xFFFFF3E0),
+                ready ? green : orange),
+          ])),
+        ]),
         const SizedBox(height: 12),
+        Text(ready
+            ? (_approved(order) ? 'Sopir telah ditugaskan untuk pesanan Anda.'
+            : 'Sopir telah ditugaskan. Pembayaran masih menunggu persetujuan admin.')
+            : 'Informasi sopir akan muncul otomatis setelah penugasan tersimpan.',
+            style: const TextStyle(color: muted, fontSize: 12, height: 1.4)),
+        const Divider(height: 26),
         _infoRow('Tanggal mulai', startLabel),
         const SizedBox(height: 10),
         _infoRow('Tanggal akhir', endLabel),
         const SizedBox(height: 10),
         _infoRow('Durasi', widget.duration),
         const SizedBox(height: 10),
-        _infoRow('Metode layanan', methodLabel),
-        if (!active && !completed) ...[
-          const Divider(height: 26),
-          const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(Icons.info_outline, size: 17, color: blue),
-            SizedBox(width: 8),
-            Expanded(child: Text(
-              'Waktu dan titik keberangkatan mengikuti konfirmasi admin. Pembayaran lunas tidak berarti sopir telah ditugaskan.',
-              style: TextStyle(color: muted, fontSize: 11, height: 1.45),
-            )),
-          ]),
-        ],
+        _infoRow('Metode layanan', method == 'diantar' ? 'Diantar'
+            : ['ambil_sendiri', 'ambil', 'ambil_di_pool', 'pool'].contains(method)
+            ? 'Ambil di Pool' : 'Konfirmasi dengan admin'),
       ],
     ));
   }
@@ -1068,17 +1180,19 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
     required String subtitle,
     required bool isVerified,
     bool isTransfer = false,
+    bool isRejected = false,
+    Widget? replacement,
   }) {
-    final Color badgeBg = isVerified
+    final Color badgeBg = isRejected ? const Color(0xFFFCE5E2) : isVerified
         ? const Color(0xFFE6F4EA)
         : const Color(0xFFFFDCC8);
-    final Color badgeText = isVerified
+    final Color badgeText = isRejected ? const Color(0xFFB42318) : isVerified
         ? const Color(0xFF137333)
         : const Color(0xFF63320E);
-    final Color badgeDot = isVerified
+    final Color badgeDot = isRejected ? const Color(0xFFB42318) : isVerified
         ? const Color(0xFF1E8E3E)
         : orange;
-    final String badgeLabel = isVerified ? (isTransfer ? 'Lunas' : 'Valid') : 'Pemeriksaan';
+    final String badgeLabel = isRejected ? 'Ditolak' : isVerified ? (isTransfer ? 'Lunas' : 'Valid') : 'Pemeriksaan';
     final Color iconBg = isVerified
         ? const Color(0xFFE6F4EA)
         : (isTransfer ? const Color(0xFFDCE5FF) : const Color(0xFFE0E4EC));
@@ -1092,68 +1206,77 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
         color: const Color(0xFFF3F3F8),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          CircleAvatar(
-            radius: 17,
-            backgroundColor: iconBg,
-            child: Icon(
-              icon,
-              size: 17,
-              color: iconColor,
-            ),
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 17,
+                backgroundColor: iconBg,
+                child: Icon(
+                  icon,
+                  size: 17,
+                  color: iconColor,
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isVerified && !isRejected ? Icons.check_circle : Icons.circle,
+                      size: isVerified ? 12 : 7,
+                      color: badgeDot,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      badgeLabel,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: badgeText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: muted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 9,
-              vertical: 5,
-            ),
-            decoration: BoxDecoration(
-              color: badgeBg,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  isVerified ? Icons.check_circle : Icons.circle,
-                  size: isVerified ? 12 : 7,
-                  color: badgeDot,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  badgeLabel,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: badgeText,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          if (replacement != null) ...[
+            const SizedBox(height: 8),
+            replacement,
+          ],
         ],
       ),
     );

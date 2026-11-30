@@ -31,7 +31,8 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
   static const Color mutedText = AppColors.textMuted;
   static const Color lightBg = AppColors.background;
 
-  bool _isDelivery = false; // false = Ambil Sendiri, true = Diantar ke Alamat
+  bool _deliverySelected = false;
+  bool get _isDelivery => widget.withDriver || _deliverySelected;
   String _paymentMethod = 'BCA Virtual Account';
   String _paymentBank = 'BCA';
 
@@ -58,13 +59,149 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
         widget.startDate ?? DateTime(now.year, now.month, now.day + 1, 9, 0);
     _end = widget.endDate ?? _start.add(const Duration(days: 2));
 
-    final diff = _end.difference(_start).inDays;
-    _rentalDays = diff > 0 ? diff : 2;
+    _rentalDays = _calculateRentalDays(_start, _end);
   }
 
   String _formatCurrency(num value) => AppFormatters.rupiah(value);
   String _formatDateShort(DateTime date) => AppFormatters.dateShort(date);
   String _getInitials(String name) => AppFormatters.initials(name);
+
+  int _calculateRentalDays(DateTime start, DateTime end) {
+    return math.max(1, (end.difference(start).inMicroseconds /
+        const Duration(days: 1).inMicroseconds).ceil());
+  }
+
+  String _formatTime(DateTime date) =>
+      '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')} WIB';
+
+  Future<void> _showSchedulePicker(int pricePerDay) async {
+    var start = _start;
+    var end = _end;
+    final now = DateTime.now();
+    final today = DateUtils.dateOnly(now);
+    final limit = DateTime(math.max(now.year + 2, math.max(start.year, end.year)), 12, 31);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (ctx, update) {
+          Future<void> pick(bool isStart, bool dateOnly) async {
+            final current = isStart ? start : end;
+            DateTime? next;
+            if (dateOnly) {
+              final first = isStart ? today : DateUtils.dateOnly(start);
+              final initial = DateUtils.dateOnly(current);
+              final date = await showDatePicker(
+                context: ctx,
+                initialDate: initial.isBefore(first) ? first : initial,
+                firstDate: first,
+                lastDate: initial.isAfter(limit) ? initial : (first.isAfter(limit) ? first : limit),
+              );
+              if (date != null) {
+                next = DateTime(date.year, date.month, date.day,
+                    current.hour, current.minute);
+              }
+            } else {
+              final time = await showTimePicker(
+                context: ctx,
+                initialTime: TimeOfDay.fromDateTime(current),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+                  child: child!,
+                ),
+              );
+              if (time != null) {
+                next = DateTime(current.year, current.month, current.day,
+                    time.hour, time.minute);
+              }
+            }
+            if (next == null || !ctx.mounted) return;
+            final selected = next;
+            update(() {
+              if (isStart) {
+                final duration = end.difference(start);
+                start = selected;
+                if (!end.isAfter(start)) {
+                  end = start.add(duration > Duration.zero ? duration : const Duration(days: 1));
+                }
+              } else {
+                end = selected;
+              }
+            });
+          }
+
+          Widget field(String label, DateTime value, bool isStart) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+              Row(children: [
+                Expanded(child: OutlinedButton.icon(
+                  onPressed: () => pick(isStart, true),
+                  icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                  label: Text(_formatDateShort(value)),
+                )),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: () => pick(isStart, false),
+                  icon: const Icon(Icons.access_time, size: 16),
+                  label: Text(_formatTime(value)),
+                ),
+              ]),
+            ],
+          );
+          final valid = !start.isBefore(DateTime.now()) && end.isAfter(start);
+          final days = _calculateRentalDays(start, end);
+          final total = days * (pricePerDay +
+              (_isDelivery ? _deliveryPricePerDay : 0) +
+              (widget.withDriver ? _driverPricePerDay : 0)) + _insuranceFee;
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Ubah Jadwal Sewa', style: TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.bold, color: darkText)),
+                  const SizedBox(height: 16),
+                  field('Mulai Sewa', start, true),
+                  const SizedBox(height: 12),
+                  field('Selesai Sewa', end, false),
+                  const Divider(),
+                  if (!valid)
+                    const Text('Pilih jadwal mulai yang belum lewat dan selesai setelah mulai.',
+                        style: TextStyle(color: Colors.red))
+                  else ...[
+                    Text('Durasi sewa: $days hari'),
+                    Text('Total pembayaran: ${_formatCurrency(total)}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, color: primaryBlue)),
+                  ],
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: primaryBlue,
+                        foregroundColor: Colors.white),
+                    onPressed: !valid ? null : () {
+                      if (!mounted || start.isBefore(DateTime.now()) || !end.isAfter(start)) return;
+                      setState(() {
+                        _start = start;
+                        _end = end;
+                        _rentalDays = days;
+                      });
+                      Navigator.pop(sheetContext);
+                    },
+                    child: const Text('Simpan Perubahan'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   void _showPaymentPicker() {
     showModalBottomSheet<void>(
@@ -183,6 +320,12 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
         double poolLng = PoolConfig.lng,
         String poolAddress = PoolConfig.address,
       }) {
+    if (_start.isBefore(DateTime.now()) || !_end.isAfter(_start)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Jadwal sewa tidak valid. Silakan ubah jadwal.'),
+      ));
+      return;
+    }
     // Validasi lokasi pengantaran bila user memilih "Diantar ke Alamat"
     if (_isDelivery) {
       if (_deliveryAddress == null ||
@@ -258,6 +401,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
       'endDate': _end,
       'rentalDays': _rentalDays,
       'withDriver': widget.withDriver,
+      'serviceType': widget.withDriver ? 'dengan_sopir' : 'lepas_kunci',
       'driverId': null,
       'isDelivery': _isDelivery,
       'deliveryAddress': _isDelivery ? _deliveryAddress : null,
@@ -273,6 +417,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
       'paymentMethod': _paymentMethod,
       'userName': user['name'] ?? 'Customer',
       'userPhone': user['phone'] ?? '-',
+      'userEmail': user['email'] ?? FirebaseAuth.instance.currentUser?.email ?? '',
     };
 
     context.push('/konfirmasi-pembayaran', extra: bookingData);
@@ -478,13 +623,18 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                   // ===============================
                   // 2. RINGKASAN JADWAL SEWA
                   // ===============================
-                  const Text(
-                    'Ringkasan Jadwal Sewa',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: darkText,
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Ringkasan Jadwal Sewa', style: TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.bold, color: darkText)),
+                      TextButton.icon(
+                        onPressed: () => _showSchedulePicker(pricePerDay),
+                        icon: const Icon(Icons.edit_outlined, size: 14, color: primaryBlue),
+                        label: const Text('Ubah Jadwal', style: TextStyle(
+                            fontSize: 12, color: primaryBlue, fontWeight: FontWeight.bold)),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -511,8 +661,8 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                                       fontWeight: FontWeight.bold,
                                       color: darkText)),
                               const SizedBox(height: 2),
-                              const Text('09:00 WIB',
-                                  style: TextStyle(
+                              Text(_formatTime(_start),
+                                  style: const TextStyle(
                                       fontSize: 11, color: mutedText)),
                             ],
                           ),
@@ -541,8 +691,8 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                                       fontWeight: FontWeight.bold,
                                       color: darkText)),
                               const SizedBox(height: 2),
-                              const Text('09:00 WIB',
-                                  style: TextStyle(
+                              Text(_formatTime(_end),
+                                  style: const TextStyle(
                                       fontSize: 11, color: mutedText)),
                             ],
                           ),
@@ -690,72 +840,77 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                         color: darkText),
                   ),
                   const SizedBox(height: 2),
-                  const Text(
-                    'Pilih cara menerima kendaraan',
-                    style: TextStyle(fontSize: 11, color: mutedText),
+                  Text(
+                    widget.withDriver
+                        ? 'Tentukan alamat penjemputan Anda'
+                        : 'Pilih cara menerima kendaraan',
+                    style: const TextStyle(fontSize: 11, color: mutedText),
                   ),
                   const SizedBox(height: 10),
 
-                  // Pilihan 1: Ambil Sendiri
-                  InkWell(
-                    onTap: () => setState(() => _isDelivery = false),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: !_isDelivery
-                            ? const Color(0xFFF2F7FF)
-                            : Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
+                  if (!widget.withDriver) ...[
+                    // Pilihan 1: Ambil Sendiri
+                    InkWell(
+                      onTap: () => setState(() => _deliverySelected = false),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
                           color: !_isDelivery
-                              ? primaryBlue
-                              : const Color(0xFFE9ECF2),
-                          width: !_isDelivery ? 1.5 : 1,
+                              ? const Color(0xFFF2F7FF)
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: !_isDelivery
+                                ? primaryBlue
+                                : const Color(0xFFE9ECF2),
+                            width: !_isDelivery ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.storefront_outlined,
+                                color: primaryBlue, size: 22),
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Ambil Sendiri di Rental',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.bold,
+                                          color: darkText)),
+                                  SizedBox(height: 2),
+                                  Text('GRATIS',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: primaryBlue,
+                                          fontWeight: FontWeight.w700)),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              !_isDelivery
+                                  ? Icons.radio_button_checked
+                                  : Icons.radio_button_off,
+                              color: !_isDelivery ? primaryBlue : Colors.grey,
+                              size: 20,
+                            ),
+                          ],
                         ),
                       ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.storefront_outlined,
-                              color: primaryBlue, size: 22),
-                          const SizedBox(width: 12),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Ambil Sendiri di Rental',
-                                    style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: darkText)),
-                                SizedBox(height: 2),
-                                Text('GRATIS',
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        color: primaryBlue,
-                                        fontWeight: FontWeight.w700)),
-                              ],
-                            ),
-                          ),
-                          Icon(
-                            !_isDelivery
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_off,
-                            color: !_isDelivery ? primaryBlue : Colors.grey,
-                            size: 20,
-                          ),
-                        ],
-                      ),
                     ),
-                  ),
 
-                  const SizedBox(height: 8),
+                    const SizedBox(height: 8),
+
+                  ],
 
                   // Pilihan 2: Diantar ke Alamat
                   InkWell(
                     onTap: () {
-                      setState(() => _isDelivery = true);
+                      setState(() => _deliverySelected = true);
                       if (_deliveryAddress == null) {
                         _openMapLocationPicker(
                           poolLat: poolLat,
@@ -983,7 +1138,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                                       style: TextStyle(
                                           fontSize: 10, color: mutedText)),
                                   Text(
-                                    '${_formatDateShort(_start)} • 09:00 WIB',
+                                    '${_formatDateShort(_start)} • ${_formatTime(_start)}',
                                     style: const TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.bold,
@@ -1592,7 +1747,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                   const Text('Jadwal Pengantaran',
                       style: TextStyle(fontSize: 10, color: mutedText)),
                   Text(
-                    '${_formatDateShort(_start)} • 09:00 WIB',
+                    '${_formatDateShort(_start)} • ${_formatTime(_start)}',
                     style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,

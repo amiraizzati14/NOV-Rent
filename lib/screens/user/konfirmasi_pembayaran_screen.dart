@@ -136,6 +136,7 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
     required String accountNumber,
     required String accountHolder,
   }) async {
+    if (_isSubmitting) return;
     if (_proofFile == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Silakan pilih foto bukti pembayaran terlebih dahulu.')),
@@ -165,36 +166,108 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
       final driverFee = widget.data['driverFee'] as int? ?? 0;
       final insuranceFee = widget.data['insuranceFee'] as int? ?? 10000;
       final grandTotal = widget.data['grandTotal'] as int? ?? 700000;
-      final String? driverId = widget.data['driverId']?.toString();
+      final withDriver = widget.data['withDriver'] == true;
+      final unitPrice = (widget.data['pricePerDay'] as num?)?.toInt();
+      if (carId.isEmpty || unitPrice == null || unitPrice <= 0 ||
+          !endDate.isAfter(startDate) || rentalDays <= 0) {
+        throw StateError('Data kendaraan atau jadwal sewa tidak valid.');
+      }
+      final db = FirebaseFirestore.instance;
+      final orderRef = db.collection('orders').doc();
+      final paymentRef = db.collection('payments').doc();
+      // Cari kandidat sopir sebelum transaksi.
+      final availableDrivers = withDriver
+          ? await db.collection('drivers')
+          .where('status', isEqualTo: 'available').get()
+          : null;
 
-      // 2. Simpan order ke koleksi orders sesuai struktur database baru
-      final orderRef = await FirebaseFirestore.instance.collection('orders').add({
-        'carId': carId,
-        'userId': currentUser.uid,
-        'driverId': driverId,
-        'orderNumber': _orderNumber,
-        'deliveryAddress': deliveryAddress,
-        'deliveryFee': deliveryFee,
-        'deliveryMethod': deliveryMethod,
-        'driverFee': driverFee,
-        'startDate': Timestamp.fromDate(startDate),
-        'endDate': Timestamp.fromDate(endDate),
-        'orderStatus': 'menunggu_verifikasi',
-        'rentalDays': rentalDays,
-        'insuranceFee': insuranceFee,
-        'grandTotal': grandTotal,
-        'created_at': FieldValue.serverTimestamp(),
-        'updated_at': FieldValue.serverTimestamp(),
-      });
+      await db.runTransaction((transaction) async {
+        String? driverId;
+        Map<String, dynamic>? driverSnapshot;
 
-      // 3. Simpan data pembayaran ke koleksi payments sesuai struktur database baru
-      await FirebaseFirestore.instance.collection('payments').add({
-        'userId': currentUser.uid,
-        'orderId': orderRef.id,
-        'status': 'pending',
-        'proofImageUrl': proofUrl,
-        'created_at': FieldValue.serverTimestamp(),
-        'updated_at': FieldValue.serverTimestamp(),
+        if (withDriver) {
+          for (final candidate in availableDrivers!.docs) {
+            final driverDoc = await transaction.get(candidate.reference);
+            final driverData = driverDoc.data();
+            if (driverData == null || driverData['status'] != 'available') {
+              continue;
+            }
+            driverId = driverDoc.id;
+            driverSnapshot = {
+              'name': driverData['name'] ?? '',
+              'phone': driverData['phone'] ?? '',
+              'photoUrl': driverData['photo'] ?? '',
+            };
+            transaction.update(candidate.reference, {
+              'status': 'reserved',
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+            break;
+          }
+          if (driverId == null) {
+            throw StateError('Tidak ada sopir yang tersedia saat ini.');
+          }
+        }
+
+        transaction.set(orderRef, {
+          'carId': carId,
+          'userId': currentUser.uid,
+          'userName': widget.data['userName']?.toString() ?? '',
+          'userPhone': widget.data['userPhone']?.toString() ?? '',
+          'userEmail': widget.data['userEmail']?.toString() ?? currentUser.email ?? '',
+          'carName': widget.data['carName']?.toString() ?? '',
+          'carImage': widget.data['carImage']?.toString() ?? '',
+          'serviceType': withDriver ? 'dengan_sopir' : 'lepas_kunci',
+          'driverId': driverId,
+          'driverSnapshot': driverSnapshot,
+          'orderNumber': _orderNumber,
+          'deliveryAddress': deliveryMethod == 'diantar' ? deliveryAddress : null,
+          'deliveryFee': deliveryFee,
+          'deliveryMethod': deliveryMethod,
+          'driverFee': withDriver ? driverFee : 0,
+          'startDate': Timestamp.fromDate(startDate),
+          'endDate': Timestamp.fromDate(endDate),
+          'orderStatus': 'menunggu_verifikasi',
+          'paymentStatus': 'menunggu_pembayaran',
+          'paymentMethod': widget.data['paymentMethod']?.toString() ?? '',
+          'paymentBank': widget.data['paymentBank']?.toString() ?? bankName,
+          'rentalDays': rentalDays,
+          'unitPricePerDay': unitPrice,
+          'insuranceFee': insuranceFee,
+          'grandTotal': grandTotal,
+          'createdAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+          // Pertahankan kompatibilitas pembaca lama.
+          'created_at': FieldValue.serverTimestamp(),
+          'updated_at': FieldValue.serverTimestamp(),
+        });
+        transaction.set(paymentRef, {
+          'userId': currentUser.uid,
+          'orderId': orderRef.id,
+          'status': 'pending',
+          'proofImageUrl': proofUrl,
+          'created_at': FieldValue.serverTimestamp(),
+          'updated_at': FieldValue.serverTimestamp(),
+        });
+        void addNotification(String event, String title, String message, String type) {
+          transaction.set(db.collection('notifications').doc('${orderRef.id}_$event'), {
+            'userId': currentUser.uid,
+            'orderId': orderRef.id,
+            'title': title,
+            'message': message,
+            'type': type,
+            'isRead': false,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+        addNotification('created', 'Pesanan berhasil dibuat',
+            'Pesanan $_orderNumber berhasil dibuat.', 'order_received');
+        addNotification('proof', 'Bukti pembayaran diterima',
+            'Bukti pembayaran pesanan $_orderNumber sedang diperiksa admin.', 'order');
+        if (driverId != null) {
+          addNotification('driver', 'Sopir telah ditentukan',
+              'Sopir ${driverSnapshot?['name'] ?? ''} telah ditetapkan untuk pesanan $_orderNumber.', 'driver');
+        }
       });
 
       if (!mounted) return;
