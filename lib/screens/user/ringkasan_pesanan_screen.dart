@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import '../../providers/rental_provider.dart';
 import '../../utils/app_constants.dart';
 import '../../widgets/map_location_picker_sheet.dart';
 
@@ -55,9 +57,30 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
   void initState() {
     super.initState();
     final now = DateTime.now();
-    _start =
-        widget.startDate ?? DateTime(now.year, now.month, now.day + 1, 9, 0);
-    _end = widget.endDate ?? _start.add(const Duration(days: 2));
+    final rental = context.read<RentalProvider>();
+    final homeStart = rental.homeStartDate;
+    final homeEnd = rental.homeEndDate;
+
+    // Explicit booking dates take priority. Home dates only supply
+    // the initial schedule; the existing picker can edit it afterwards.
+    if (widget.startDate != null && widget.endDate != null &&
+        widget.endDate!.isAfter(widget.startDate!)) {
+      _start = widget.startDate!;
+      _end = widget.endDate!;
+    } else if (homeStart != null && homeEnd != null &&
+        homeEnd.isAfter(homeStart) &&
+        !DateUtils.dateOnly(homeStart).isBefore(DateUtils.dateOnly(now))) {
+      // Home selects calendar dates only. Keep the existing 09:00 default.
+      _start = DateTime(homeStart.year, homeStart.month, homeStart.day, 9);
+      _end = DateTime(homeEnd.year, homeEnd.month, homeEnd.day, 9);
+    } else {
+      _start = widget.startDate ??
+          DateTime(now.year, now.month, now.day + 1, 9);
+      _end = widget.endDate ?? _start.add(const Duration(days: 2));
+      if (!_end.isAfter(_start)) {
+        _end = _start.add(const Duration(days: 2));
+      }
+    }
 
     _rentalDays = _calculateRentalDays(_start, _end);
   }

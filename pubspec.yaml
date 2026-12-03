@@ -1,3 +1,4 @@
+
 name: nov_rent
 description: NOV Rent Mobile App
 publish_to: 'none'
@@ -31,3 +32,4 @@ flutter:
 
   assets:
     - assets/images/
+    - assets/banners/

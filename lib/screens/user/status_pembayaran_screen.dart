@@ -68,6 +68,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
   static const Color green = Color(0xFF00966D);
   late final Stream<Map<String, dynamic>?> _orderStream;
   late final Stream<Map<String, dynamic>?> _profileStream;
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _notificationStream;
 
   bool _resubmitting = false;
   final Map<String, XFile> _replacementFiles = {};
@@ -196,6 +197,12 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
 
     final uid = FirebaseAuth.instance.currentUser?.uid;
     _orderStream = _watchOrder(uid);
+    _notificationStream = uid == null
+        ? null
+        : FirebaseFirestore.instance
+        .collection('notifications')
+        .where('userId', isEqualTo: uid)
+        .snapshots();
     _profileStream = uid == null
         ? Stream<Map<String, dynamic>?>.value(null)
         : FirebaseFirestore.instance.collection('users').doc(uid)
@@ -389,10 +396,89 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
     );
   }
 
+  // Gunakan sumber notifikasi dan aturan belum dibaca yang sama dengan Home.
+  Widget _buildNotificationAction() {
+    return Padding(
+      padding: const EdgeInsets.only(right: 16),
+      child: Center(
+        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: _notificationStream,
+          builder: (context, snapshot) {
+            final count = snapshot.hasError
+                ? 0
+                : (snapshot.data?.docs.where((doc) {
+              final data = doc.data();
+              return data['isRead'] != true && data['read'] != true;
+            }).length ?? 0);
+
+            return Semantics(
+              label: count > 0
+                  ? 'Notifikasi, $count belum dibaca'
+                  : 'Notifikasi',
+              button: true,
+              child: Material(
+                color: const Color(0x990B2545),
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => context.push('/notifikasi'),
+                  child: SizedBox(
+                    width: 42,
+                    height: 42,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.center,
+                      children: [
+                        const Icon(
+                          Icons.notifications_none_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                        if (count > 0)
+                          Positioned(
+                            top: -2,
+                            right: -3,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 2,
+                              ),
+                              constraints: const BoxConstraints(minWidth: 18),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE53935),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                count > 99 ? '99+' : '$count',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _statusNotice(String title, String subtitle, IconData? icon) {
     return Scaffold(
       backgroundColor: background,
-      appBar: AppBar(title: const Text('Status Pembayaran'), backgroundColor: background),
+      appBar: AppBar(
+        title: const Text('Status Pembayaran'),
+        backgroundColor: background,
+        actions: [_buildNotificationAction()],
+      ),
       body: Center(child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -425,20 +511,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
           icon: const Icon(Icons.arrow_back, color: ink),
           onPressed: () => Navigator.pop(context),
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: CircleAvatar(
-              radius: 17,
-              backgroundColor: blue,
-              child: const Icon(
-                Icons.person_outline,
-                color: Colors.white,
-                size: 21,
-              ),
-            ),
-          ),
-        ],
+        actions: [_buildNotificationAction()],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
@@ -934,7 +1007,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
         backgroundColor: background, elevation: 0, centerTitle: false,
         leading: IconButton(icon: const Icon(Icons.arrow_back, color: ink), onPressed: () => Navigator.maybePop(context)),
         title: const Text('Status Pembayaran', style: TextStyle(color: ink, fontSize: 17, fontWeight: FontWeight.bold)),
-        actions: const [Padding(padding: EdgeInsets.only(right: 16), child: CircleAvatar(radius: 17, backgroundColor: blue, child: Icon(Icons.person_outline, color: Colors.white, size: 21)))],
+        actions: [_buildNotificationAction()],
       ),
       body: SafeArea(
         top: false,

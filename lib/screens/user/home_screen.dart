@@ -2,9 +2,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:go_router/go_router.dart';
-import '../../utils/app_constants.dart';
 import 'package:provider/provider.dart';
 import '../../providers/rental_provider.dart';
+import '../../utils/app_constants.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -25,18 +25,33 @@ class _HomeScreenState extends State<HomeScreen> {
   DateTime? _startDate;
   DateTime? _endDate;
 
+  @override
+  void initState() {
+    super.initState();
+    final rental = context.read<RentalProvider>();
+    _startDate = rental.homeStartDate;
+    _endDate = rental.homeEndDate;
+  }
+
+  void _syncHomeDates() {
+    context.read<RentalProvider>().setHomeRentalDates(
+      startDate: _startDate,
+      endDate: _endDate,
+    );
+  }
+
   List<QueryDocumentSnapshot<Map<String, dynamic>>> _cars = [];
 
-  // ==========================================
-  // FORMAT HARGA & TANGGAL
-  // ==========================================
+// ==========================================
+// FORMAT HARGA & TANGGAL
+// ==========================================
 
   String _formatPrice(dynamic price) => AppFormatters.rupiah(price);
   String _formatDate(DateTime? date) => AppFormatters.dateWithYear(date);
 
-  // ==========================================
-  // PILIH TANGGAL
-  // ==========================================
+// ==========================================
+// PILIH TANGGAL
+// ==========================================
 
   Future<void> _selectDate(bool isStart) async {
     final now = DateTime.now();
@@ -86,15 +101,16 @@ class _HomeScreenState extends State<HomeScreen> {
         _endDate = selected;
       }
 
-      // Hasil lama disembunyikan ketika tanggal berubah.
+// Hasil lama disembunyikan ketika tanggal berubah.
       _hasSearched = false;
       _cars.clear();
     });
+    _syncHomeDates();
   }
 
-  // ==========================================
-  // CARI MOBIL DARI FIRESTORE
-  // ==========================================
+// ==========================================
+// CARI MOBIL DARI FIRESTORE
+// ==========================================
 
   Future<void> _searchCars() async {
     if (_startDate == null || _endDate == null) {
@@ -119,6 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
+    _syncHomeDates();
     setState(() {
       _isLoading = true;
       _hasSearched = false;
@@ -152,9 +169,9 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // ==========================================
-  // GAMBAR MOBIL
-  // ==========================================
+// ==========================================
+// GAMBAR MOBIL
+// ==========================================
 
   String _getImage(Map<String, dynamic> data) {
     if (data['imageUrl'] is String && (data['imageUrl'] as String).isNotEmpty) {
@@ -205,9 +222,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==========================================
-  // KOTAK TANGGAL
-  // ==========================================
+// ==========================================
+// KOTAK TANGGAL
+// ==========================================
 
   Widget _dateBox({
     required String title,
@@ -215,112 +232,59 @@ class _HomeScreenState extends State<HomeScreen> {
     required VoidCallback onTap,
   }) {
     return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.all(11),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF2F3F7),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 10,
-                  color: Colors.grey,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                date,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+      child: Material(
+        color: const Color(0xFFF1F3F7),
+        borderRadius: BorderRadius.circular(13),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(13),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+            child: Row(children: [
+              const Icon(Icons.calendar_today_outlined, color: blue, size: 19),
+              const SizedBox(width: 8),
+              Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 11, color: Color(0xFF687386))),
+                  const SizedBox(height: 5),
+                  Text(date, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: dark)),
+                ],
+              )),
+            ]),
           ),
         ),
       ),
     );
   }
-
-  // ==========================================
-  // FORM PENCARIAN
-  // ==========================================
 
   Widget _buildSearchCard() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: const Color(0xFFE9E9EF),
+    return Column(children: [
+      Row(children: [
+        _dateBox(title: 'Mulai Sewa', date: _formatDate(_startDate), onTap: () => _selectDate(true)),
+        const SizedBox(width: 10),
+        _dateBox(title: 'Selesai Sewa', date: _formatDate(_endDate), onTap: () => _selectDate(false)),
+      ]),
+      const SizedBox(height: 12),
+      SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: _isLoading ? null : _searchCars,
+          icon: _isLoading
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : const Icon(Icons.search_rounded, size: 22),
+          label: Text(_isLoading ? 'Mencari Mobil...' : 'Cari Mobil Tersedia', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          style: ElevatedButton.styleFrom(
+            minimumSize: const Size(0, 50),
+            backgroundColor: blue,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+          ),
         ),
       ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              _dateBox(
-                title: 'Mulai Sewa',
-                date: _formatDate(_startDate),
-                onTap: () => _selectDate(true),
-              ),
-              const SizedBox(width: 9),
-              _dateBox(
-                title: 'Selesai Sewa',
-                date: _formatDate(_endDate),
-                onTap: () => _selectDate(false),
-              ),
-            ],
-          ),
-          const SizedBox(height: 11),
-          SizedBox(
-            width: double.infinity,
-            height: 43,
-            child: ElevatedButton.icon(
-              onPressed: _isLoading ? null : _searchCars,
-              icon: _isLoading
-                  ? const SizedBox(
-                height: 16,
-                width: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-                  : const Icon(Icons.search, size: 17),
-              label: Text(
-                _isLoading ? 'Mencari Mobil...' : 'Cari Mobil Tersedia',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: blue,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(9),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+    ]);
   }
-
-  // ==========================================
-  // INFO MOBIL
-  // ==========================================
 
   Widget _infoItem(IconData icon, String value) {
     return Row(
@@ -339,9 +303,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==========================================
-  // CARD MOBIL
-  // ==========================================
+// ==========================================
+// CARD MOBIL
+// ==========================================
 
   Widget _carCard(QueryDocumentSnapshot<Map<String, dynamic>> car,
       {bool popular = false}) {
@@ -499,19 +463,20 @@ class _HomeScreenState extends State<HomeScreen> {
     child: Text(label, style: TextStyle(fontSize: 10, color: foreground)),
   );
 
-  // ==========================================
-  // DETAIL MOBIL
-  // ==========================================
+// ==========================================
+// DETAIL MOBIL
+// ==========================================
 
   void _showCarDetail(
       QueryDocumentSnapshot<Map<String, dynamic>> car,
       ) {
+    _syncHomeDates();
     context.push('/detail/${car.id}');
   }
 
-  // ==========================================
-  // HASIL KATALOG
-  // ==========================================
+// ==========================================
+// HASIL KATALOG
+// ==========================================
 
   Widget _buildResults() {
     if (_cars.isEmpty) {
@@ -520,7 +485,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child:
           Center(child: Text('Belum ada mobil dengan status tersedia.')));
     }
-    // Khusus mobil yang memiliki status isPopular == true
+// Khusus mobil yang memiliki status isPopular == true
     final popular = _cars.where((car) {
       final isPop = car.data()['isPopular'];
       return isPop == true || isPop?.toString().toLowerCase() == 'true';
@@ -539,7 +504,7 @@ class _HomeScreenState extends State<HomeScreen> {
         const Text('Pilihan mobil untuk perjalananmu',
             style: TextStyle(fontSize: 11, color: Color(0xFF858B96))),
         const SizedBox(height: 12),
-        // Hanya bagian ini yang scroll horizontal. Tinggi mengikuti skala teks.
+// Hanya bagian ini yang scroll horizontal. Tinggi mengikuti skala teks.
         SizedBox(
           height: 118 + 146 * MediaQuery.textScalerOf(context).scale(1),
           child: LayoutBuilder(builder: (context, constraints) {
@@ -572,7 +537,7 @@ class _HomeScreenState extends State<HomeScreen> {
           '${catalog.length} mobil • ${_formatDate(_startDate)} – ${_formatDate(_endDate)}',
           style: const TextStyle(fontSize: 10, color: Color(0xFF858B96))),
       const SizedBox(height: 12),
-      // Kartu mengikuti ListView utama, tanpa scroll vertikal bersarang.
+// Kartu mengikuti ListView utama, tanpa scroll vertikal bersarang.
       for (final car in catalog) ...[
         _carCard(car),
         const SizedBox(height: 12),
@@ -583,9 +548,9 @@ class _HomeScreenState extends State<HomeScreen> {
   num _priceValue(dynamic value) =>
       value is num ? value : num.tryParse(value?.toString() ?? '') ?? 0;
 
-  // ==========================================
-  // HEADER
-  // ==========================================
+// ==========================================
+// HEADER
+// ==========================================
 
   Widget _buildHeader() {
     return Padding(
@@ -596,31 +561,23 @@ class _HomeScreenState extends State<HomeScreen> {
       child: SizedBox(
         height: 43,
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            const Text(
-              'NOV RENT',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 0.5,
-                color: dark,
-              ),
-            ),
             InkWell(
               borderRadius: BorderRadius.circular(20),
               onTap: () {
                 context.push('/notifikasi');
               },
-              child: Padding(
-                padding: const EdgeInsets.all(6.0),
+              child: Container(
+                decoration: const BoxDecoration(color: Color(0x990B2545), shape: BoxShape.circle),
+                padding: const EdgeInsets.all(9.0),
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
                     const Icon(
                       Icons.notifications_none_rounded,
                       size: 24,
-                      color: dark,
+                      color: Colors.white,
                     ),
                     if (FirebaseAuth.instance.currentUser != null)
                       Positioned(
@@ -641,7 +598,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             if (count == 0) return const SizedBox.shrink();
                             return Container(
                               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                              decoration: BoxDecoration(color: blue, borderRadius: BorderRadius.circular(10)),
+                              decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(10)),
                               child: Text(count > 99 ? '99+' : '$count',
                                   style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
                             );
@@ -658,107 +615,148 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ==========================================
-  // MAIN
-  // ==========================================
+// ==========================================
+// MAIN
+// ==========================================
+
+  Widget _buildHero() {
+    return LayoutBuilder(builder: (context, constraints) {
+      final safeTop = MediaQuery.paddingOf(context).top;
+      // Use the original 1536 x 1024 banner aspect ratio.
+      // The status bar and notification sit on top of the image.
+      final bannerHeight = constraints.maxWidth * 1024 / 1536;
+      final headerSpace = safeTop + 53;
+      final overlap = 28.0;
+      final spacerHeight = (bannerHeight - headerSpace - overlap)
+          .clamp(0.0, double.infinity).toDouble();
+      return Stack(
+        children: [
+          Positioned(
+            top: 0, left: 0, right: 0,
+            height: bannerHeight,
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28)),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.asset(
+                    'assets/banners/banner_1.jpg',
+                    fit: BoxFit.contain,
+                    alignment: Alignment.topCenter,
+                    errorBuilder: (context, error, stackTrace) {
+                      debugPrint('Banner: $error');
+                      return const ColoredBox(
+                        color: Color(0xFF103C70),
+                        child: Center(child: Text('Banner gagal dimuat', style: TextStyle(color: Colors.white))),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(height: safeTop),
+              _buildHeader(),
+              SizedBox(height: spacerHeight),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: const [BoxShadow(color: Color(0x140B2545), blurRadius: 22, offset: Offset(0, 8))],
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Temukan mobil untuk perjalananmu.', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, height: 1.2, color: dark)),
+                    const SizedBox(height: 8),
+                    const Text('Bersih, terawat, dan siap mengantar petualangan Anda.', style: TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF687386))),
+                    const SizedBox(height: 16),
+                    _buildSearchCard(),
+                  ]),
+                ),
+              ),
+            ],
+          ),
+        ],
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFFAF9FD),
       body: SafeArea(
-        child: Column(
+        top: false,
+        child: ListView(
+          padding: EdgeInsets.zero,
           children: [
-            _buildHeader(),
-            const Divider(height: 1),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(
-                  15,
-                  13,
-                  15,
-                  25,
-                ),
-                children: [
-                  const Text(
-                    'Temukan mobil untuk\nperjalananmu.',
-                    style: TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.bold,
-                      height: 1.3,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  const Text(
-                    'Bersih, terawat, dan siap mengantar petualangan Anda.',
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: Color(0xFF858B96),
-                    ),
-                  ),
-                  const SizedBox(height: 13),
-                  _buildSearchCard(),
-                  const SizedBox(height: 20),
-                  if (_isLoading)
-                    const Padding(
-                      padding: EdgeInsets.all(30),
-                      child: Center(
-                        child: Column(
-                          children: [
-                            CircularProgressIndicator(
-                              color: blue,
-                            ),
-                            SizedBox(height: 12),
-                            Text(
-                              'Sedang mengambil data mobil...',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  else if (_hasSearched)
-                    _buildResults()
-                  else
-                    const Padding(
-                      padding: EdgeInsets.symmetric(
-                        vertical: 35,
-                        horizontal: 15,
-                      ),
+            _buildHero(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(15, 20, 15, 25),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (_isLoading)
+                  const Padding(
+                    padding: EdgeInsets.all(30),
+                    child: Center(
                       child: Column(
                         children: [
-                          Icon(
-                            Icons.directions_car_outlined,
-                            size: 43,
+                          CircularProgressIndicator(
                             color: blue,
                           ),
-                          SizedBox(height: 10),
+                          SizedBox(height: 12),
                           Text(
-                            'Cari Mobil untuk Perjalananmu',
+                            'Sedang mengambil data mobil...',
                             style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          SizedBox(height: 5),
-                          Text(
-                            'Pilih tanggal sewa kemudian tekan Cari Mobil Tersedia untuk melihat katalog mobil.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 12,
                               color: Colors.grey,
-                              height: 1.5,
                             ),
                           ),
                         ],
                       ),
                     ),
-                ],
-              ),
+                  )
+                else if (_hasSearched)
+                  _buildResults()
+                else
+                  const Padding(
+                    padding: EdgeInsets.symmetric(
+                      vertical: 35,
+                      horizontal: 15,
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.directions_car_outlined,
+                          size: 43,
+                          color: blue,
+                        ),
+                        SizedBox(height: 10),
+                        Text(
+                          'Cari Mobil untuk Perjalananmu',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(height: 5),
+                        Text(
+                          'Pilih tanggal sewa kemudian tekan Cari Mobil Tersedia untuk melihat katalog mobil.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ]),
             ),
           ],
         ),

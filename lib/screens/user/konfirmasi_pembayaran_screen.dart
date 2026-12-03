@@ -276,59 +276,139 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Row(
-            children: [
-              Icon(Icons.check_circle, color: Colors.green, size: 28),
-              SizedBox(width: 8),
-              Text('Bukti Terkirim!', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Bukti transfer kamu telah berhasil dikirim. Admin akan segera memverifikasi pesananmu.',
-                style: TextStyle(fontSize: 13, height: 1.4),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF0F5FF),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
+        builder: (ctx) => PopScope(
+          canPop: false,
+          child: Dialog(
+            backgroundColor: Colors.white,
+            surfaceTintColor: Colors.transparent,
+            insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 28, 24, 22),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Icon(Icons.receipt_long, color: primaryBlue, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'No. Pesanan: #$_orderNumber',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primaryBlue),
+                    Center(
+                      child: Container(
+                        width: 76,
+                        height: 76,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFE9F7EF),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.check_circle_rounded,
+                            color: Color(0xFF239B56), size: 52),
                       ),
                     ),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Bukti Pembayaran Terkirim!',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800,
+                          color: darkText, height: 1.25),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Bukti pembayaran berhasil dikirim. Pesananmu sedang menunggu verifikasi admin.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: mutedText, height: 1.55),
+                    ),
+                    const SizedBox(height: 22),
+                    Container(
+                      padding: const EdgeInsets.all(15),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF5F7FA),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFE8EDF4)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(children: [
+                            Expanded(child: Text('Nomor Pesanan',
+                                style: TextStyle(fontSize: 12, color: mutedText))),
+                            Icon(Icons.receipt_long_outlined, color: primaryBlue, size: 20),
+                          ]),
+                          const SizedBox(height: 6),
+                          Text('#$_orderNumber', style: const TextStyle(
+                              color: primaryBlue, fontSize: 15, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 12),
+                          const Divider(height: 1, color: Color(0xFFE1E5EB)),
+                          const SizedBox(height: 12),
+                          const Text('Status pesanan', style: TextStyle(fontSize: 12, color: mutedText)),
+                          const SizedBox(height: 7),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF2DB),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.schedule_rounded, size: 15, color: Color(0xFF98610B)),
+                                SizedBox(width: 6),
+                                Flexible(child: Text('Menunggu Verifikasi', style: TextStyle(
+                                    color: Color(0xFF98610B), fontSize: 11, fontWeight: FontWeight.w600))),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    ElevatedButton(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        if (!mounted) return;
+                        context.go('/pesanan/status/${orderRef.id}', extra: <String, dynamic>{
+                          'bookingCode': _orderNumber,
+                          'carName': widget.data['carName']?.toString() ?? 'Mobil',
+                          'carCategory': widget.data['carCategory']?.toString() ?? 'Mobil',
+                          'carYear': widget.data['year']?.toString() ?? '-',
+                          'transmission': widget.data['transmission']?.toString() ?? 'Automatic',
+                          'carImage': widget.data['carImage']?.toString() ?? '',
+                          'startDate': AppFormatters.dateWithYear(startDate),
+                          'endDate': AppFormatters.dateWithYear(endDate),
+                          'duration': '$rentalDays Hari',
+                          'rentalType': withDriver ? 'Dengan Sopir' : 'Lepas Kunci',
+                          'totalPayment': AppFormatters.rupiah(grandTotal),
+                          'proofFileName': 'Bukti transfer',
+                          'proofFileSize': 'File terunggah',
+                          'senderName': widget.data['userName']?.toString() ?? '',
+                          'senderBank': widget.data['paymentBank']?.toString() ?? bankName,
+                          'transferTime': '-',
+                          'proofImageUrl': proofUrl,
+                        });
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryBlue,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        minimumSize: const Size(0, 50),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text('Lihat Pesanan', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                          SizedBox(width: 8),
+                          Icon(Icons.arrow_forward_rounded, size: 19),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('Pantau status pesananmu di menu Pesanan.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 11, color: mutedText)),
                   ],
                 ),
               ),
-            ],
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(ctx);
-                context.go('/pesanan');
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryBlue,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: const Text('Lihat Pesanan'),
             ),
-          ],
+          ),
         ),
       );
     } catch (e) {
