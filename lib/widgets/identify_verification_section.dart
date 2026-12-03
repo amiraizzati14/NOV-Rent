@@ -8,6 +8,7 @@ class IdentityVerificationSection extends StatelessWidget {
     super.key,
     required this.onDocumentPicked,
     required this.onAgreedChanged,
+    this.requireSim = true,
     this.ktpBytes,
     this.simBytes,
     this.existingKtpUrl,
@@ -19,6 +20,8 @@ class IdentityVerificationSection extends StatelessWidget {
     this.selectedSubtitle = 'Foto dipilih • siap dikirim',
   });
 
+  final bool requireSim;
+  String get _identityLabel => requireSim ? 'e-KTP dan SIM A' : 'e-KTP';
   final Uint8List? ktpBytes;
   final Uint8List? simBytes;
   final String? existingKtpUrl;
@@ -127,7 +130,7 @@ class IdentityVerificationSection extends StatelessWidget {
   bool get _hasExistingDocs =>
       verificationStatus != 'rejected' &&
           (existingKtpUrl?.isNotEmpty ?? false) &&
-          (existingSimUrl?.isNotEmpty ?? false);
+          (!requireSim || (existingSimUrl?.isNotEmpty ?? false));
 
   Widget _card(Widget child) => Container(
     decoration: BoxDecoration(
@@ -178,7 +181,7 @@ class IdentityVerificationSection extends StatelessWidget {
     Color iconColor = _blue;
     Color textColor = const Color(0xFF465166);
     String message =
-        'Lengkapi dokumen identitas untuk proses verifikasi penyewaan lepas kunci.';
+        'Lengkapi $_identityLabel untuk proses verifikasi penyewaan.';
 
     if (verificationStatus == 'verified' && _hasExistingDocs) {
       icon = Icons.verified_rounded;
@@ -186,21 +189,21 @@ class IdentityVerificationSection extends StatelessWidget {
       iconColor = const Color(0xFF1E8E3E);
       textColor = const Color(0xFF137333);
       message =
-      'e-KTP & SIM A Anda sudah terverifikasi. Dokumen akan dilampirkan otomatis, atau ketuk kartu untuk mengganti foto.';
+      '$_identityLabel Anda sudah terverifikasi. Dokumen akan dilampirkan otomatis, atau ketuk kartu untuk mengganti foto.';
     } else if (verificationStatus == 'pending' && _hasExistingDocs) {
       icon = Icons.hourglass_top_rounded;
       bgColor = const Color(0xFFFFF7E6);
       iconColor = const Color(0xFFD46B08);
       textColor = const Color(0xFF98610B);
       message =
-      'Dokumen e-KTP & SIM A sebelumnya sedang ditinjau admin. Anda dapat langsung melanjutkan dengan dokumen tersimpan atau mengganti foto.';
+      'Dokumen $_identityLabel sebelumnya sedang ditinjau admin. Anda dapat langsung melanjutkan dengan dokumen tersimpan atau mengganti foto.';
     } else if (verificationStatus == 'rejected') {
       icon = Icons.error_outline_rounded;
       bgColor = const Color(0xFFFDECEE);
       iconColor = const Color(0xFFD92D20);
       textColor = const Color(0xFFB42318);
       message =
-      'Verifikasi dokumen sebelumnya ditolak. Silakan unggah ulang foto e-KTP dan SIM A yang jelas.';
+      'Verifikasi dokumen sebelumnya ditolak. Silakan unggah ulang foto $_identityLabel yang jelas.';
     }
 
     return Container(
@@ -472,7 +475,7 @@ class IdentityVerificationSection extends StatelessWidget {
           preview: ktpBytes,
           existingUrl: existingKtpUrl,
         ),
-        _document(
+        if (requireSim) _document(
           context,
           docKey: 'sim',
           title: 'SIM A Pengemudi',
@@ -562,13 +565,13 @@ class IdentityVerificationSection extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text(
                     'Saya menyatakan dengan sebenar-benarnya '
-                        'bahwa identitas e-KTP dan SIM A di atas adalah milik saya pribadi, '
+                        'bahwa identitas $_identityLabel di atas adalah milik saya pribadi, '
                         'masih berlaku sah, dan siap menunjukkan fisik aslinya saat '
                         'serah terima kendaraan.',
-                    style: TextStyle(fontSize: 11, height: 1.45),
+                    style: const TextStyle(fontSize: 11, height: 1.45),
                   ),
                 ),
               ],

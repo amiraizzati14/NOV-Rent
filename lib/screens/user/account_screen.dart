@@ -56,69 +56,44 @@ class AccountScreen extends StatelessWidget {
                 'unverified';
         final bool isVerified = verificationStatus == 'verified';
 
-        // Stream pesanan user dari Firestore untuk hitung Total Sewa & Sewa Aktif
-        return StreamBuilder(
-          stream: FirebaseFirestore.instance
-              .collection('orders')
-              .where('userId', isEqualTo: userId)
-              .snapshots(),
-          builder: (context, ordersSnapshot) {
-            final orders = ordersSnapshot.data?.docs ?? [];
-            final int totalRentals = orders.length;
-
-            final int activeRentals = orders.where((doc) {
-              final status =
-                  doc.data()['paymentStatus']?.toString().toLowerCase() ??
-                      doc.data()['orderStatus']?.toString().toLowerCase() ??
-                      '';
-              return status == 'aktif' ||
-                  status == 'active' ||
-                  status == 'confirmed' ||
-                  status == 'lunas';
-            }).length;
-
-            return _AccountView(
-              name: name,
-              phone: phone,
-              email: email,
-              totalRentals: totalRentals,
-              activeRentals: activeRentals,
-              coupons: 0,
-              verified: isVerified,
-              verificationStatus: verificationStatus,
-              showBottomNavigation: false,
-              onEdit: () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => EditProfileScreen(
-                      name: name,
-                      phone: phone,
-                      email: email,
-                    ),
+        return _AccountView(
+          name: name,
+          phone: phone,
+          email: email,
+          verified: isVerified,
+          verificationStatus: verificationStatus,
+          showBottomNavigation: false,
+          onEdit: () async {
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => EditProfileScreen(
+                  name: name,
+                  phone: phone,
+                  email: email,
+                ),
+              ),
+            );
+          },
+          onNotifications: () => context.push('/notifikasi'),
+          onHelp: () => BantuanKetentuanSheets.showPusatBantuan(context),
+          onTerms: () =>
+              BantuanKetentuanSheets.showSyaratKetentuan(context),
+          onPrivacy: () =>
+              BantuanKetentuanSheets.showKebijakanPrivasi(context),
+          onLogout: () async {
+            try {
+              await auth.logout();
+              if (context.mounted) context.go('/login');
+            } catch (_) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Gagal keluar. Silakan coba lagi.'),
                   ),
                 );
-              },
-              onNotifications: () => context.push('/notifikasi'),
-              onHelp: () => BantuanKetentuanSheets.showPusatBantuan(context),
-              onTerms: () =>
-                  BantuanKetentuanSheets.showSyaratKetentuan(context),
-              onPrivacy: () =>
-                  BantuanKetentuanSheets.showKebijakanPrivasi(context),
-              onLogout: () async {
-                try {
-                  await auth.logout();
-                  if (context.mounted) context.go('/login');
-                } catch (_) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                          content: Text('Gagal keluar. Silakan coba lagi.')),
-                    );
-                  }
-                }
-              },
-            );
+              }
+            }
           },
         );
       },
@@ -131,9 +106,6 @@ class _AccountView extends StatelessWidget {
     required this.name,
     required this.phone,
     required this.email,
-    this.totalRentals = 0,
-    this.activeRentals = 0,
-    this.coupons = 0,
     this.verified = false,
     this.verificationStatus = 'unverified',
     this.showBottomNavigation = false,
@@ -146,7 +118,6 @@ class _AccountView extends StatelessWidget {
   });
 
   final String name, phone, email;
-  final int totalRentals, activeRentals, coupons;
   final bool verified, showBottomNavigation;
   final String verificationStatus;
   final VoidCallback? onEdit, onNotifications;
@@ -184,26 +155,6 @@ class _AccountView extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _profile(),
-                        const SizedBox(height: 16),
-                        Row(children: [
-                          _stat(
-                              Icons.badge_outlined,
-                              '$totalRentals',
-                              'Total Sewa',
-                              const Color(0xFFDCE4F2),
-                              const Color(0xFF667184)),
-                          const SizedBox(width: 9),
-                          _stat(Icons.key_outlined, '$activeRentals',
-                              'Sewa Aktif', const Color(0xFFDCE6FF), _blue,
-                              dot: activeRentals > 0),
-                          const SizedBox(width: 9),
-                          _stat(
-                              Icons.confirmation_number_outlined,
-                              '$coupons',
-                              'Kupon Promo',
-                              const Color(0xFFFFDCC8),
-                              const Color(0xFF963C0C)),
-                        ]),
                         const SizedBox(height: 18),
                         const Padding(
                           padding: EdgeInsets.only(left: 4, bottom: 6),
@@ -444,46 +395,6 @@ class _AccountView extends StatelessWidget {
     ));
   }
 
-  Widget _stat(IconData icon, String value, String label, Color bg, Color fg,
-      {bool dot = false}) =>
-      Expanded(
-        child: _card(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(
-            children: [
-              CircleAvatar(
-                  radius: 16,
-                  backgroundColor: bg,
-                  child: Icon(icon, size: 19, color: fg)),
-              const SizedBox(height: 7),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (dot) ...[
-                    Container(
-                        width: 6,
-                        height: 6,
-                        decoration: const BoxDecoration(
-                            shape: BoxShape.circle, color: _blue)),
-                    const SizedBox(width: 4),
-                  ],
-                  Text(value,
-                      style: const TextStyle(
-                          fontSize: 19,
-                          height: 1,
-                          fontWeight: FontWeight.w700)),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(label,
-                  style: const TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF3D4455),
-                      letterSpacing: .3)),
-            ],
-          ),
-        )),
-      );
 
   Widget _menu(IconData icon, String title, VoidCallback? tap,
       {String? subtitle, bool online = false, bool danger = false}) {

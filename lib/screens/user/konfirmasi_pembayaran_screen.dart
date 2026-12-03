@@ -52,7 +52,9 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
   Timer? _timer;
 
   bool get _withDriver => widget.data['withDriver'] == true;
-  bool get _requiresIdentityVerification => !_withDriver;
+  bool get _requiresIdentityVerification => true;
+  bool get _requiresSim => !_withDriver;
+  String get _identityLabel => _requiresSim ? 'e-KTP dan SIM A' : 'e-KTP';
 
   bool get _hasKtp =>
       _ktpFile != null ||
@@ -66,7 +68,7 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
 
   bool get _isVerificationComplete =>
       !_requiresIdentityVerification ||
-          (!_loadingVerification && _hasKtp && _hasSim && _agreedVerification);
+          (!_loadingVerification && _hasKtp && (!_requiresSim || _hasSim) && _agreedVerification);
 
   bool get _canSubmit =>
       !_isSubmitting && _proofFile != null && _isVerificationComplete;
@@ -109,7 +111,7 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
         _existingSimUrl = (simUrl != null && simUrl.isNotEmpty) ? simUrl : null;
         if (_verificationStatus == 'verified' &&
             _existingKtpUrl != null &&
-            _existingSimUrl != null) {
+            (!_requiresSim || _existingSimUrl != null)) {
           _agreedVerification = true;
         }
       });
@@ -211,6 +213,50 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
     }
   }
 
+  DateTime _dateOnly(DateTime value) =>
+      DateTime(value.year, value.month, value.day);
+
+  String _reservationDateKey(DateTime value) {
+    final date = _dateOnly(value);
+    return '${date.year.toString().padLeft(4, '0')}'
+        '${date.month.toString().padLeft(2, '0')}'
+        '${date.day.toString().padLeft(2, '0')}';
+  }
+
+  List<DateTime> _reservationDays(DateTime start, DateTime end) {
+    final firstDay = _dateOnly(start);
+    final lastDay = _dateOnly(end);
+    final days = <DateTime>[];
+    var current = firstDay;
+
+    // Slot harian sampai tanggal selesai (inklusif), untuk mencegah
+    // benturan pemesanan pada hari pengembalian mobil.
+    while (!current.isAfter(lastDay)) {
+      days.add(current);
+      current = current.add(const Duration(days: 1));
+    }
+    return days;
+  }
+
+  bool _isActiveReservationOrder(Map<String, dynamic> order) {
+    String normalize(dynamic value) =>
+        value?.toString().trim().toLowerCase() ?? '';
+
+    const terminalStatuses = {
+      'selesai',
+      'completed',
+      'dibatalkan',
+      'cancelled',
+      'canceled',
+      'ditolak',
+      'rejected',
+      'expired',
+    };
+
+    return !terminalStatuses.contains(normalize(order['orderStatus'])) &&
+        !terminalStatuses.contains(normalize(order['paymentStatus']));
+  }
+
   Future<void> _submitPayment({
     required String bankName,
     required String accountNumber,
@@ -225,7 +271,7 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
     }
     if (_requiresIdentityVerification && !_isVerificationComplete) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Harap lengkapi foto e-KTP, SIM A, dan setujui pernyataan verifikasi.')),
+        SnackBar(content: Text('Harap lengkapi foto $_identityLabel dan setujui pernyataan verifikasi.')),
       );
       return;
     }
@@ -261,19 +307,21 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
           ktpUrl = _existingKtpUrl;
         }
 
-        if (_simFile != null) {
-          if (mounted) setState(() => _submitStatusText = 'Mengunggah foto SIM A...');
-          simUrl = await CloudinaryService.uploadImage(
-            file: _simFile!,
-            folder: 'verifications/${currentUser.uid}',
-          );
-          updatedIdentityDocs = true;
-        } else {
-          simUrl = _existingSimUrl;
+        if (_requiresSim) {
+          if (_simFile != null) {
+            if (mounted) setState(() => _submitStatusText = 'Mengunggah foto SIM A...');
+            simUrl = await CloudinaryService.uploadImage(
+              file: _simFile!,
+              folder: 'verifications/${currentUser.uid}',
+            );
+            updatedIdentityDocs = true;
+          } else {
+            simUrl = _existingSimUrl;
+          }
         }
 
-        if (ktpUrl == null || ktpUrl.isEmpty || simUrl == null || simUrl.isEmpty) {
-          throw StateError('Dokumen e-KTP dan SIM A wajib dilengkapi.');
+        if (ktpUrl == null || ktpUrl.isEmpty || (_requiresSim && (simUrl == null || simUrl.isEmpty))) {
+          throw StateError('Dokumen $_identityLabel wajib dilengkapi.');
         }
       }
 
@@ -305,10 +353,41 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
       // Cari kandidat sopir sebelum transaksi.
       final availableDrivers = withDriver
           ? await db.collection('drivers')
-          .where('status', isEqualTo: 'available').get()
+          .where('status', isEqualTo: 'available')
+          .get(const GetOptions(source: Source.server))
           : null;
 
-      await db.runTransaction((transaction) async {
+      final reservationDays = _reservationDays(startDate, endDate);
+
+      final waitingForDriver = await db.runTransaction<bool>((transaction) async {
+        // Baca semua slot tanggal terlebih dahulu. Semua pesanan untuk mobil
+        // dan tanggal yang sama akan berebut dokumen slot yang sama.
+        final reservationRefs = reservationDays.map((day) {
+          final dateKey = _reservationDateKey(day);
+          return db.collection('carReservations')
+              .doc('${carId}_$dateKey');
+        }).toList();
+
+        final reservationSnapshots =
+        <DocumentSnapshot<Map<String, dynamic>>>[];
+        for (final reservationRef in reservationRefs) {
+          reservationSnapshots.add(await transaction.get(reservationRef));
+        }
+
+        // Dokumen slot hanya berisi metadata jadwal, bukan data pribadi
+        // pelanggan. Slot aktif tidak boleh diambil pelanggan lain.
+        for (final reservationSnapshot in reservationSnapshots) {
+          if (!reservationSnapshot.exists) continue;
+
+          final reservation = reservationSnapshot.data() ?? {};
+          if (reservation['isActive'] == true) {
+            throw StateError(
+              'Mobil sudah dipesan pada salah satu tanggal yang dipilih. '
+                  'Silakan kembali dan pilih jadwal lain.',
+            );
+          }
+        }
+
         String? driverId;
         Map<String, dynamic>? driverSnapshot;
 
@@ -316,7 +395,9 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
           for (final candidate in availableDrivers!.docs) {
             final driverDoc = await transaction.get(candidate.reference);
             final driverData = driverDoc.data();
-            if (driverData == null || driverData['status'] != 'available') {
+            if (driverData == null ||
+                driverData['status'] != 'available' ||
+                driverData['assignmentOrderId'] != null) {
               continue;
             }
             driverId = driverDoc.id;
@@ -327,13 +408,24 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
             };
             transaction.update(candidate.reference, {
               'status': 'reserved',
+              'assignmentOrderId': orderRef.id,
               'updatedAt': FieldValue.serverTimestamp(),
             });
             break;
           }
-          if (driverId == null) {
-            throw StateError('Tidak ada sopir yang tersedia saat ini.');
-          }
+        }
+
+        // Slot dan order dibuat atomik dalam transaksi yang sama.
+        for (var i = 0; i < reservationRefs.length; i++) {
+          transaction.set(reservationRefs[i], {
+            'carId': carId,
+            'orderId': orderRef.id,
+            'dateKey': _reservationDateKey(reservationDays[i]),
+            'isActive': true,
+            'startDate': Timestamp.fromDate(startDate),
+            'endDate': Timestamp.fromDate(endDate),
+            'createdAt': FieldValue.serverTimestamp(),
+          });
         }
 
         transaction.set(orderRef, {
@@ -367,7 +459,6 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
           'grandTotal': grandTotal,
           'createdAt': FieldValue.serverTimestamp(),
           'updatedAt': FieldValue.serverTimestamp(),
-          // Pertahankan kompatibilitas pembaca lama.
           'created_at': FieldValue.serverTimestamp(),
           'updated_at': FieldValue.serverTimestamp(),
         });
@@ -384,7 +475,7 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
             db.collection('users').doc(currentUser.uid),
             {
               'ktpUrl': ktpUrl,
-              'simUrl': simUrl,
+              if (_requiresSim) 'simUrl': simUrl,
               'verificationStatus': 'pending',
               'verificationSubmittedAt': FieldValue.serverTimestamp(),
             },
@@ -408,12 +499,16 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
             'Bukti pembayaran pesanan $_orderNumber sedang diperiksa admin.', 'order');
         if (shouldMarkUserPending) {
           addNotification('verification', 'Dokumen identitas diterima',
-              'e-KTP & SIM A untuk pesanan $_orderNumber sedang diperiksa admin.', 'order');
+              '$_identityLabel untuk pesanan $_orderNumber sedang diperiksa admin.', 'order');
         }
         if (driverId != null) {
           addNotification('driver', 'Sopir telah ditentukan',
               'Sopir ${driverSnapshot?['name'] ?? ''} telah ditetapkan untuk pesanan $_orderNumber.', 'driver');
+        } else if (withDriver) {
+          addNotification('driver_waiting', 'Menunggu penugasan sopir',
+              'Pesanan $_orderNumber berhasil dibuat. Kami akan mengabari Anda setelah sopir tersedia dan ditugaskan.', 'driver');
         }
+        return withDriver && driverId == null;
       });
 
       if (!mounted) return;
@@ -459,11 +554,19 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
                     const SizedBox(height: 10),
                     Text(
                       shouldMarkUserPending
-                          ? 'Bukti pembayaran serta foto e-KTP dan SIM A berhasil dikirim. Pesananmu sedang menunggu verifikasi admin.'
+                          ? 'Bukti pembayaran serta foto $_identityLabel berhasil dikirim. Pesananmu sedang menunggu verifikasi admin.'
                           : 'Bukti pembayaran berhasil dikirim. Pesananmu sedang menunggu verifikasi admin.',
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 13, color: mutedText, height: 1.55),
                     ),
+                    if (waitingForDriver) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Sopir belum tersedia. Kami akan mengabari Anda melalui notifikasi setelah sopir ditugaskan.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: Color(0xFFD46B08), height: 1.4),
+                      ),
+                    ],
                     const SizedBox(height: 22),
                     Container(
                       padding: const EdgeInsets.all(15),
@@ -561,8 +664,11 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
       );
     } catch (e) {
       if (mounted) {
+        final message = e is StateError
+            ? e.message.toString()
+            : 'Gagal mengirim bukti pembayaran: $e';
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal mengirim bukti pembayaran: $e')),
+          SnackBar(content: Text(message)),
         );
       }
     } finally {
@@ -585,17 +691,17 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
       if (_loadingVerification) {
         return 'Memeriksa status verifikasi dokumen...';
       }
-      if (_proofFile == null && (!_hasKtp || !_hasSim || !_agreedVerification)) {
-        return 'Lengkapi bukti transfer, foto e-KTP, SIM A, dan pernyataan untuk mengirim';
+      if (_proofFile == null && (!_hasKtp || (_requiresSim && !_hasSim) || !_agreedVerification)) {
+        return 'Lengkapi bukti transfer, foto $_identityLabel dan pernyataan untuk mengirim';
       }
       if (_proofFile == null) {
         return 'Unggah foto bukti transfer untuk mengirim pembayaran';
       }
-      if (!_hasKtp || !_hasSim) {
-        return 'Lengkapi foto e-KTP dan SIM A di bagian bawah untuk mengirim';
+      if (!_hasKtp || (_requiresSim && !_hasSim)) {
+        return 'Lengkapi foto $_identityLabel di bagian bawah untuk mengirim';
       }
       if (!_agreedVerification) {
-        return 'Centang pernyataan kepemilikan e-KTP & SIM A untuk mengirim';
+        return 'Centang pernyataan kepemilikan $_identityLabel untuk mengirim';
       }
       return 'Bukti transfer dan dokumen identitas lengkap. Siap dikirim.';
     }
@@ -1146,17 +1252,17 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
             ),
           ),
 
-          if (!withDriver) ...[
+          if (_requiresIdentityVerification) ...[
             const SizedBox(height: 18),
 
             // ===============================
             // SECTION 4: VERIFIKASI IDENTITAS (e-KTP & SIM A)
             // ===============================
-            const Row(
+            Row(
               children: [
                 Text(
-                  'Verifikasi Identitas (KTP & SIM A)',
-                  style: TextStyle(
+                  _requiresSim ? 'Verifikasi Identitas (KTP & SIM A)' : 'Verifikasi Identitas (KTP)',
+                  style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
                     color: darkText,
@@ -1168,6 +1274,7 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
             ),
             const SizedBox(height: 10),
             IdentityVerificationSection(
+              requireSim: _requiresSim,
               ktpBytes: _ktpBytes,
               simBytes: _simBytes,
               existingKtpUrl: _existingKtpUrl,
@@ -1284,3 +1391,4 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
     );
   }
 }
+

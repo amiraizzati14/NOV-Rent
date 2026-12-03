@@ -1,3 +1,4 @@
+import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -21,6 +22,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
 
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _carsSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _reservationsSubscription;
+  int _searchGeneration = 0;
+
+  Query<Map<String, dynamic>> get _availableCars => _db
+      .collection('cars')
+      .where('isAvailable', isEqualTo: true);
+
   bool _isLoading = false;
   bool _hasSearched = false;
 
@@ -28,20 +37,34 @@ class _HomeScreenState extends State<HomeScreen> {
   DateTime? _endDate;
 
   List<QueryDocumentSnapshot<Map<String, dynamic>>> _cars = [];
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _allCars = [];
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _reservations = [];
 
   @override
   void initState() {
     super.initState();
 
     final rental = context.read<RentalProvider>();
-    _startDate = rental.homeStartDate;
-    _endDate = rental.homeEndDate;
+    _startDate = rental.homeStartDate == null
+        ? null
+        : DateUtils.dateOnly(rental.homeStartDate!);
+    _endDate = rental.homeEndDate == null
+        ? null
+        : DateUtils.dateOnly(rental.homeEndDate!);
+  }
+
+  @override
+  void dispose() {
+    _searchGeneration++;
+    _carsSubscription?.cancel();
+    _reservationsSubscription?.cancel();
+    super.dispose();
   }
 
   void _syncHomeDates() {
     context.read<RentalProvider>().setHomeRentalDates(
-      startDate: _startDate,
-      endDate: _endDate,
+      startDate: _startDate == null ? null : DateUtils.dateOnly(_startDate!),
+      endDate: _endDate == null ? null : DateUtils.dateOnly(_endDate!),
     );
   }
 
@@ -52,8 +75,10 @@ class _HomeScreenState extends State<HomeScreen> {
   String _formatPrice(dynamic price) =>
       AppFormatters.rupiah(price);
 
-  String _formatDate(DateTime? date) =>
-      AppFormatters.dateWithYear(date);
+  String _formatDate(DateTime? date) {
+    if (date == null) return 'Pilih tanggal';
+    return AppFormatters.dateWithYear(date);
+  }
 
   num _priceValue(dynamic value) {
     return value is num
@@ -103,7 +128,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (selected == null || !mounted) return;
 
+    _searchGeneration++;
+    _carsSubscription?.cancel();
+    _reservationsSubscription?.cancel();
+    _carsSubscription = null;
+    _reservationsSubscription = null;
     setState(() {
+      _isLoading = false;
       if (isStart) {
         _startDate = selected;
 
@@ -150,36 +181,128 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     _syncHomeDates();
+    _startWatchingCars();
+  }
+
+  String _reservationDateKey(DateTime value) {
+    final date = DateUtils.dateOnly(value);
+    return '${date.year.toString().padLeft(4, '0')}'
+        '${date.month.toString().padLeft(2, '0')}'
+        '${date.day.toString().padLeft(2, '0')}';
+  }
+
+  Set<String> _selectedReservationDateKeys() {
+    final keys = <String>{};
+    if (_startDate == null || _endDate == null) return keys;
+
+    var day = DateUtils.dateOnly(_startDate!);
+    final lastDay = DateUtils.dateOnly(_endDate!);
+    while (!day.isAfter(lastDay)) {
+      keys.add(_reservationDateKey(day));
+      day = day.add(const Duration(days: 1));
+    }
+    return keys;
+  }
+
+  bool _isCarBooked(String carId) {
+    final selectedDates = _selectedReservationDateKeys();
+    if (selectedDates.isEmpty) return false;
+
+    return _reservations.any((reservationDoc) {
+      final reservation = reservationDoc.data();
+      return reservation['carId']?.toString() == carId &&
+          reservation['isActive'] != false &&
+          selectedDates.contains(reservation['dateKey']?.toString());
+    });
+  }
+
+  void _rebuildAvailableCars() {
+    _cars = _allCars
+        .where((car) => !_isCarBooked(car.id))
+        .toList();
+  }
+
+  void _startWatchingCars() {
+    final generation = ++_searchGeneration;
+    _carsSubscription?.cancel();
+    _reservationsSubscription?.cancel();
 
     setState(() {
       _isLoading = true;
-      _hasSearched = false;
+      _allCars = [];
+      _reservations = [];
+      _cars = [];
     });
 
+    _carsSubscription = _availableCars.snapshots().listen(
+          (snapshot) {
+        if (!mounted || generation != _searchGeneration) return;
+        setState(() {
+          _allCars = snapshot.docs;
+          _rebuildAvailableCars();
+          _hasSearched = true;
+          _isLoading = false;
+        });
+      },
+      onError: (Object error) {
+        if (!mounted || generation != _searchGeneration) return;
+        setState(() => _isLoading = false);
+        _carsSubscription = null;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal mengambil data mobil: $error')),
+        );
+      },
+      cancelOnError: true,
+    );
+
+    // Dengarkan perubahan pesanan agar mobil yang baru dipesan langsung
+    // hilang dari hasil pencarian untuk rentang tanggal yang bertabrakan.
+    _reservationsSubscription = _db.collection('carReservations').snapshots().listen(
+          (snapshot) {
+        if (!mounted || generation != _searchGeneration) return;
+        setState(() {
+          _reservations = snapshot.docs;
+          _rebuildAvailableCars();
+          _hasSearched = true;
+          _isLoading = false;
+        });
+      },
+      onError: (Object error) {
+        if (!mounted || generation != _searchGeneration) return;
+        setState(() => _isLoading = false);
+        _reservationsSubscription = null;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal memeriksa ketersediaan mobil: $error')),
+        );
+      },
+      cancelOnError: true,
+    );
+  }
+
+  Future<void> _refreshHome() async {
+    final generation = _searchGeneration;
     try {
-      final snapshot = await _db
-          .collection('cars')
-          .where('isAvailable', isEqualTo: true)
-          .get();
-
-      if (!mounted) return;
-
-      setState(() {
-        _cars = snapshot.docs;
-        _hasSearched = true;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _isLoading = false;
-      });
-
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      // Ambil dari server, bukan hanya cache lokal.
+      final snapshot = await _availableCars.get(
+        const GetOptions(source: Source.server),
+      );
+      if (uid != null) {
+        await _db.collection('notifications')
+            .where('userId', isEqualTo: uid)
+            .get(const GetOptions(source: Source.server));
+      }
+      if (!mounted || generation != _searchGeneration) return;
+      // Listener aktif menangani pembaruan katalog agar data tidak tertimpa
+      // oleh hasil permintaan yang lebih lama.
+      if (_hasSearched &&
+          (_carsSubscription == null || _reservationsSubscription == null)) {
+        _startWatchingCars();
+      }
+    } catch (error) {
+      if (!mounted || generation != _searchGeneration) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Gagal mengambil data mobil: $e'),
-        ),
+        const SnackBar(content: Text('Gagal refresh. Periksa koneksi internet.')),
       );
     }
   }
@@ -224,7 +347,7 @@ class _HomeScreenState extends State<HomeScreen> {
       url,
       width: double.infinity,
       height: height,
-      fit: BoxFit.cover,
+      fit: BoxFit.contain,
       errorBuilder: (_, __, ___) {
         return Container(
           height: height,
@@ -373,11 +496,13 @@ class _HomeScreenState extends State<HomeScreen> {
           color: Colors.grey,
         ),
         const SizedBox(width: 5),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 10,
-            color: Colors.grey,
+        Flexible(
+          child: Text(
+            value,
+            style: const TextStyle(
+              fontSize: 10,
+              color: Colors.grey,
+            ),
           ),
         ),
       ],
@@ -444,29 +569,37 @@ class _HomeScreenState extends State<HomeScreen> {
             ? Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Stack(
-              children: [
-                _carImage(image, height: 108),
-                Positioned(
-                  top: 10,
-                  left: 10,
-                  child: Row(
-                    children: [
-                      _badge(
-                        year,
-                        Colors.white,
-                        const Color(0xFF747C8B),
-                      ),
-                      const SizedBox(width: 5),
-                      _badge(
-                        '🔥 Populer',
-                        const Color(0xFFFFF3E8),
-                        const Color(0xFFD76200),
-                      ),
-                    ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+              child: Wrap(
+                spacing: 5,
+                runSpacing: 4,
+                children: [
+                  _badge(year, const Color(0xFFF1F3F7),
+                      const Color(0xFF747C8B)),
+                  _badge('🔥 Populer', const Color(0xFFFFF3E8),
+                      const Color(0xFFD76200)),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
+              child: AspectRatio(
+                aspectRatio: 1.8,
+                child: image.isEmpty
+                    ? const Center(child: Icon(Icons.directions_car,
+                    size: 50, color: Colors.grey))
+                    : Image.network(
+                  image,
+                  width: double.infinity,
+                  fit: BoxFit.contain,
+                  alignment: Alignment.center,
+                  errorBuilder: (_, __, ___) => const Center(
+                    child: Icon(Icons.directions_car,
+                        size: 50, color: Colors.grey),
                   ),
                 ),
-              ],
+              ),
             ),
             Padding(
               padding: const EdgeInsets.all(10),
@@ -488,7 +621,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 5),
                   Text(
                     name,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 14,
@@ -542,8 +675,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ],
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          softWrap: true,
                         ),
                       ),
                       const CircleAvatar(
@@ -750,27 +882,31 @@ class _HomeScreenState extends State<HomeScreen> {
 
           const SizedBox(height: 12),
 
-          SizedBox(
-            height: 264,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.only(right: 5),
-              itemCount: popular.length,
-              separatorBuilder: (_, __) =>
-              const SizedBox(width: 13),
-              itemBuilder: (context, index) {
-                final car = popular[index];
-
-                return SizedBox(
-                  width: MediaQuery.of(context).size.width * 0.72,
-                  child: _carCard(
-                    car,
-                    popular: true,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final cardWidth = width < 320
+                  ? width
+                  : (width * 0.78).clamp(250.0, 340.0).toDouble();
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var index = 0; index < popular.length; index++) ...[
+                        if (index > 0) const SizedBox(width: 13),
+                        SizedBox(
+                          width: cardWidth,
+                          child: _carCard(popular[index], popular: true),
+                        ),
+                      ],
+                    ],
                   ),
-                );
-              },
-            ),
+                ),
+              );
+            },
           ),
 
           const SizedBox(height: 18),
@@ -1068,82 +1204,87 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: const Color(0xFFFAF9FD),
       body: SafeArea(
         top: false,
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            _buildHero(),
+        child: RefreshIndicator(
+          color: blue,
+          onRefresh: _refreshHome,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            children: [
+              _buildHero(),
 
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                15,
-                20,
-                15,
-                25,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (_isLoading)
-                    const Padding(
-                      padding: EdgeInsets.all(30),
-                      child: Center(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  15,
+                  20,
+                  15,
+                  25,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_isLoading)
+                      const Padding(
+                        padding: EdgeInsets.all(30),
+                        child: Center(
+                          child: Column(
+                            children: [
+                              CircularProgressIndicator(
+                                color: blue,
+                              ),
+                              SizedBox(height: 12),
+                              Text(
+                                'Sedang mengambil data mobil...',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else if (_hasSearched)
+                      _buildResults()
+                    else
+                      const Padding(
+                        padding: EdgeInsets.symmetric(
+                          vertical: 35,
+                          horizontal: 15,
+                        ),
                         child: Column(
                           children: [
-                            CircularProgressIndicator(
+                            Icon(
+                              Icons.directions_car_outlined,
+                              size: 43,
                               color: blue,
                             ),
-                            SizedBox(height: 12),
+                            SizedBox(height: 10),
                             Text(
-                              'Sedang mengambil data mobil...',
+                              'Cari Mobil untuk Perjalananmu',
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            SizedBox(height: 5),
+                            Text(
+                              'Pilih tanggal sewa kemudian tekan Cari Mobil Tersedia untuk melihat katalog mobil.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 11,
                                 color: Colors.grey,
+                                height: 1.5,
                               ),
                             ),
                           ],
                         ),
                       ),
-                    )
-                  else if (_hasSearched)
-                    _buildResults()
-                  else
-                    const Padding(
-                      padding: EdgeInsets.symmetric(
-                        vertical: 35,
-                        horizontal: 15,
-                      ),
-                      child: Column(
-                        children: [
-                          Icon(
-                            Icons.directions_car_outlined,
-                            size: 43,
-                            color: blue,
-                          ),
-                          SizedBox(height: 10),
-                          Text(
-                            'Cari Mobil untuk Perjalananmu',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          SizedBox(height: 5),
-                          Text(
-                            'Pilih tanggal sewa kemudian tekan Cari Mobil Tersedia untuk melihat katalog mobil.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey,
-                              height: 1.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

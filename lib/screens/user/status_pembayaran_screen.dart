@@ -985,7 +985,11 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
   Widget _buildApproved(Map<String, dynamic> order, bool kyc) {
     final withDriver = _withDriver(order);
     final delivered = _status(order['deliveryMethod']) == 'diantar';
-    final completed = {'selesai', 'completed'}.contains(_status(order['orderStatus']));
+    final pickupAtRental = {'ambil_sendiri', 'ambil sendiri'}.contains(_status(order['deliveryMethod']));
+    final orderStatus = _status(order['orderStatus']);
+    final effectiveStatus = orderStatus.isEmpty
+        ? _status(order['paymentStatus']) : orderStatus;
+    final completed = {'selesai', 'completed'}.contains(effectiveStatus);
     final active = {'aktif', 'active'}.contains(_status(order['orderStatus']));
     final booking = order['orderNumber']?.toString() ?? widget.bookingCode;
     final total = order['grandTotal'] is num
@@ -1088,8 +1092,8 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                         const SizedBox(width: 12),
                         Expanded(child: _dateBlock(withDriver ? 'Akhir perjalanan' : 'Kembali', endLabel, widget.duration)),
                       ])),
-                  const SizedBox(height: 18),
-                  if (booking.trim().isNotEmpty) ...[
+                  if (pickupAtRental && !completed && booking.trim().isNotEmpty) ...[
+                    const SizedBox(height: 18),
                     Center(child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(border: Border.all(color: const Color(0xFFE5E5ED)), borderRadius: BorderRadius.circular(12)),
                         child: QrImageView(data: booking, version: QrVersions.auto, size: 132, backgroundColor: Colors.white))),
                     const SizedBox(height: 9),
@@ -1103,7 +1107,16 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                       const Text('Total Biaya Sewa', style: TextStyle(fontSize: 11, color: muted)),
                       Text('Lunas via $bank', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: green)),
                     ])),
-                    Flexible(child: Text(total, textAlign: TextAlign.right, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: ink))),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(total, maxLines: 1, softWrap: false,
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: ink)),
+                      ),
+                    ),
                   ]),
                 ])),
               ]),
@@ -1120,7 +1133,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
               const Divider(height: 24),
               _guide(Icons.badge_outlined, withDriver ? 'Siapkan identitas penyewa' : 'Bawa e-KTP & SIM A asli', withDriver ? 'Tunjukkan identitas jika diminta petugas.' : 'Siapkan dokumen untuk pemeriksaan fisik oleh petugas.'),
               const Divider(height: 24),
-              _guide(withDriver ? Icons.confirmation_number_outlined : Icons.checklist_rounded, withDriver ? 'Tunjukkan Rental Pass' : 'Inspeksi bersama petugas', withDriver ? 'Cocokkan kode booking dan kendaraan bersama sopir atau petugas sebelum berangkat.' : 'Periksa kondisi kendaraan dan lakukan serah terima kunci.'),
+              _guide(pickupAtRental && !completed ? Icons.confirmation_number_outlined : Icons.checklist_rounded, pickupAtRental && !completed ? 'Tunjukkan Rental Pass' : 'Inspeksi bersama petugas', pickupAtRental && !completed ? 'Tunjukkan kode booking atau QR kepada petugas rental.' : 'Periksa kondisi kendaraan bersama petugas.'),
             ])),
             const SizedBox(height: 14),
             if (_currentProofUrl != null && _currentProofUrl!.isNotEmpty)
@@ -1144,15 +1157,23 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
       }) {
     final raw = order['driverSnapshot'];
     final driver = raw is Map ? raw : const <String, dynamic>{};
-    final name = driver['name']?.toString().trim() ?? '';
-    final phone = driver['phone']?.toString().trim() ?? '';
-    final photo = (driver['photoUrl'] ?? driver['photo'])?.toString().trim() ?? '';
+    String firstNonEmpty(List<dynamic> values) {
+      for (final value in values) {
+        final text = value?.toString().trim() ?? '';
+        if (text.isNotEmpty) return text;
+      }
+      return '';
+    }
+    final name = firstNonEmpty([driver['name'], order['driverName']]);
+    final phone = firstNonEmpty([driver['phone'], order['driverPhone']]);
+    final photo = firstNonEmpty([driver['photoUrl'], driver['photo'],
+      order['driverPhotoUrl'], order['driverPhoto']]);
     final assigned = (order['driverId']?.toString().trim() ?? '').isNotEmpty;
-    final ready = assigned && name.isNotEmpty;
+    final ready = assigned;
     final method = _status(order['deliveryMethod']);
     final statusLabel = completed ? 'Perjalanan selesai'
-        : active ? 'Perjalanan berlangsung'
-        : ready ? 'Sopir telah ditugaskan' : 'Menunggu penugasan sopir';
+        : !ready ? 'Menunggu penugasan sopir'
+        : active ? 'Penugasan dikonfirmasi' : 'Sopir telah ditugaskan';
     return _card(Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1172,7 +1193,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
                   child: Icon(Icons.person_outline, color: blue)))),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(ready ? name : 'Sopir belum tersedia', style: const TextStyle(
+            Text(ready ? (name.isNotEmpty ? name : 'Sopir telah ditugaskan') : 'Sopir belum tersedia', style: const TextStyle(
                 fontSize: 15, fontWeight: FontWeight.bold, color: ink)),
             const SizedBox(height: 4),
             if (ready && phone.isNotEmpty)
@@ -1186,7 +1207,7 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
         Text(ready
             ? (_approved(order) ? 'Sopir telah ditugaskan untuk pesanan Anda.'
             : 'Sopir telah ditugaskan. Pembayaran masih menunggu persetujuan admin.')
-            : 'Informasi sopir akan muncul otomatis setelah penugasan tersimpan.',
+            : 'Pesanan Anda tetap tercatat. Kami akan mengabari Anda melalui notifikasi setelah sopir tersedia dan ditugaskan.',
             style: const TextStyle(color: muted, fontSize: 12, height: 1.4)),
         const Divider(height: 26),
         _infoRow('Tanggal mulai', startLabel),
@@ -1462,3 +1483,4 @@ class _StatusPembayaranScreenState extends State<StatusPembayaranScreen> {
     );
   }
 }
+

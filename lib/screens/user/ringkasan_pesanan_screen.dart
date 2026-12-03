@@ -48,6 +48,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
   late DateTime _start;
   late DateTime _end;
   int _rentalDays = 2;
+  bool _isCheckingAvailability = false;
 
   final int _insuranceFee = 10000;
   final int _deliveryPricePerDay = 5000;
@@ -70,9 +71,16 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
     } else if (homeStart != null && homeEnd != null &&
         homeEnd.isAfter(homeStart) &&
         !DateUtils.dateOnly(homeStart).isBefore(DateUtils.dateOnly(now))) {
-      // Home selects calendar dates only. Keep the existing 09:00 default.
-      _start = DateTime(homeStart.year, homeStart.month, homeStart.day, 9);
+      // Home selects calendar dates only. Use 09:00 for future dates.
+      // If today has already passed 09:00, choose the next full hour so
+      // the initial schedule is not invalid immediately after opening.
+      _start = _defaultStartDateTime(homeStart, now);
       _end = DateTime(homeEnd.year, homeEnd.month, homeEnd.day, 9);
+
+      // Keep the end strictly after the adjusted start.
+      if (!_end.isAfter(_start)) {
+        _end = _start.add(const Duration(days: 1));
+      }
     } else {
       _start = widget.startDate ??
           DateTime(now.year, now.month, now.day + 1, 9);
@@ -83,6 +91,23 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
     }
 
     _rentalDays = _calculateRentalDays(_start, _end);
+  }
+
+  DateTime _defaultStartDateTime(DateTime selectedDate, DateTime now) {
+    var start = DateTime(
+      selectedDate.year,
+      selectedDate.month,
+      selectedDate.day,
+      9,
+    );
+
+    // A date selected on Home has no time component. If the default 09:00
+    // has already passed today, move to the next full local hour.
+    if (!start.isAfter(now)) {
+      start = DateTime(now.year, now.month, now.day, now.hour + 1);
+    }
+
+    return start;
   }
 
   String _formatCurrency(num value) => AppFormatters.rupiah(value);
@@ -175,7 +200,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
               ]),
             ],
           );
-          final valid = !start.isBefore(DateTime.now()) && end.isAfter(start);
+          final valid = start.isAfter(DateTime.now()) && end.isAfter(start);
           final days = _calculateRentalDays(start, end);
           final total = days * (pricePerDay +
               (_isDelivery ? _deliveryPricePerDay : 0) +
@@ -207,7 +232,7 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                     style: ElevatedButton.styleFrom(backgroundColor: primaryBlue,
                         foregroundColor: Colors.white),
                     onPressed: !valid ? null : () {
-                      if (!mounted || start.isBefore(DateTime.now()) || !end.isAfter(start)) return;
+                      if (!mounted || !start.isAfter(DateTime.now()) || !end.isAfter(start)) return;
                       setState(() {
                         _start = start;
                         _end = end;
@@ -336,14 +361,48 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
     }
   }
 
-  void _handlePayment(
+  String _reservationDateKey(DateTime value) {
+    final date = DateUtils.dateOnly(value);
+    return '${date.year.toString().padLeft(4, '0')}'
+        '${date.month.toString().padLeft(2, '0')}'
+        '${date.day.toString().padLeft(2, '0')}';
+  }
+
+  Set<String> _selectedReservationDateKeys() {
+    final keys = <String>{};
+    var day = DateUtils.dateOnly(_start);
+    final lastDay = DateUtils.dateOnly(_end);
+    while (!day.isAfter(lastDay)) {
+      keys.add(_reservationDateKey(day));
+      day = day.add(const Duration(days: 1));
+    }
+    return keys;
+  }
+
+  Future<bool> _checkScheduleAvailability() async {
+    final snapshot = await FirebaseFirestore.instance
+        .collection('carReservations')
+        .where('carId', isEqualTo: widget.carId)
+        .get(const GetOptions(source: Source.server));
+
+    final selectedDates = _selectedReservationDateKeys();
+    return !snapshot.docs.any((doc) {
+      final reservation = doc.data();
+      return reservation['isActive'] != false &&
+          selectedDates.contains(reservation['dateKey']?.toString());
+    });
+  }
+
+  Future<void> _handlePayment(
       Map<String, dynamic> car,
       Map<String, dynamic> user, {
         double poolLat = PoolConfig.lat,
         double poolLng = PoolConfig.lng,
         String poolAddress = PoolConfig.address,
-      }) {
-    if (_start.isBefore(DateTime.now()) || !_end.isAfter(_start)) {
+      }) async {
+    if (_isCheckingAvailability) return;
+
+    if (!_start.isAfter(DateTime.now()) || !_end.isAfter(_start)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Jadwal sewa tidak valid. Silakan ubah jadwal.'),
       ));
@@ -400,6 +459,36 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
         );
         return;
       }
+    }
+
+    // Pemeriksaan awal dari server. Pemeriksaan final tetap dilakukan
+    // kembali secara atomik saat pesanan disimpan di halaman konfirmasi.
+    setState(() => _isCheckingAvailability = true);
+    try {
+      final available = await _checkScheduleAvailability();
+      if (!mounted) return;
+      if (!available) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Mobil sudah dipesan pada jadwal tersebut. Silakan pilih tanggal lain.',
+            ),
+          ),
+        );
+        return;
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Jadwal belum dapat diverifikasi. Periksa koneksi lalu coba lagi.',
+          ),
+        ),
+      );
+      return;
+    } finally {
+      if (mounted) setState(() => _isCheckingAvailability = false);
     }
 
     final pricePerDay = (car['pricePerDay'] as num?)?.toInt() ?? 350000;

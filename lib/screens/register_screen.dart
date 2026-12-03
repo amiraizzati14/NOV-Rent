@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -23,6 +24,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _confirmPasswordController = TextEditingController();
 
   bool _isLoading = false;
+
+  // Kontrol visibilitas password
+  bool _obscurePassword = true;
+  bool _obscureConfirmPassword = true;
 
   static const _blue = Color(0xFF2860ED);
   static const _dark = Color(0xFF19283F);
@@ -59,7 +64,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Registrasi berhasil! Selamat datang di NOV Rent.'),
+          content: Text(
+            'Registrasi berhasil! Selamat datang di NOV Rent.',
+          ),
         ),
       );
 
@@ -117,6 +124,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     TextInputType keyboardType = TextInputType.text,
     TextInputAction textInputAction = TextInputAction.next,
     bool obscureText = false,
+    bool showVisibilityToggle = false,
+    VoidCallback? onToggleObscure,
     List<String>? autofillHints,
     List<TextInputFormatter>? inputFormatters,
     TextCapitalization textCapitalization = TextCapitalization.none,
@@ -156,6 +165,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
           horizontal: 16,
           vertical: 22,
         ),
+
+        // Ikon mata untuk password
+        suffixIcon: showVisibilityToggle
+            ? IconButton(
+          tooltip: obscureText
+              ? 'Tampilkan kata sandi'
+              : 'Sembunyikan kata sandi',
+          onPressed: onToggleObscure,
+          icon: Icon(
+            obscureText
+                ? Icons.visibility_off_outlined
+                : Icons.visibility_outlined,
+            color: _muted,
+            size: 21,
+          ),
+        )
+            : null,
+
         border: _border(const Color(0xFFDFE6F2)),
         enabledBorder: _border(const Color(0xFFDFE6F2)),
         focusedBorder: _border(_blue),
@@ -204,6 +231,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                     const SizedBox(height: 20),
 
+                    // Nama lengkap
                     _buildField(
                       label: 'Nama lengkap',
                       hint: 'Masukkan nama lengkap',
@@ -220,6 +248,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                     const SizedBox(height: 16),
 
+                    // Email
                     _buildField(
                       label: 'Email',
                       hint: 'nama@email.com',
@@ -245,6 +274,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                     const SizedBox(height: 16),
 
+                    // Nomor telepon
                     _buildField(
                       label: 'Nomor telepon',
                       hint: '0812 3456 7890',
@@ -270,7 +300,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           '',
                         );
 
-                        if (digits.length < 8 || digits.length > 15) {
+                        if (digits.length < 8 ||
+                            digits.length > 15) {
                           return 'Masukkan nomor telepon yang valid';
                         }
 
@@ -280,11 +311,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                     const SizedBox(height: 16),
 
+                    // Kata sandi
                     _buildField(
                       label: 'Kata sandi',
                       hint: 'Minimal 8 karakter',
                       controller: _passwordController,
-                      obscureText: true,
+                      obscureText: _obscurePassword,
+                      showVisibilityToggle: true,
+                      onToggleObscure: () {
+                        setState(() {
+                          _obscurePassword = !_obscurePassword;
+                        });
+                      },
                       autofillHints: const [
                         AutofillHints.newPassword,
                       ],
@@ -303,11 +341,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                     const SizedBox(height: 16),
 
+                    // Konfirmasi kata sandi
                     _buildField(
                       label: 'Konfirmasi kata sandi',
                       hint: 'Ulangi kata sandi',
                       controller: _confirmPasswordController,
-                      obscureText: true,
+                      obscureText: _obscureConfirmPassword,
+                      showVisibilityToggle: true,
+                      onToggleObscure: () {
+                        setState(() {
+                          _obscureConfirmPassword =
+                          !_obscureConfirmPassword;
+                        });
+                      },
                       textInputAction: TextInputAction.done,
                       onFieldSubmitted: (_) => _register(),
                       validator: (value) {
@@ -337,6 +383,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                     const SizedBox(height: 16),
 
+                    // Tombol daftar
                     SizedBox(
                       height: 52,
                       width: double.infinity,
@@ -366,6 +413,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                     const SizedBox(height: 16),
 
+                    // Tombol login
                     SizedBox(
                       height: 48,
                       width: double.infinity,
