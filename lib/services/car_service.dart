@@ -1,3 +1,4 @@
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class CarService {
@@ -9,9 +10,8 @@ class CarService {
   CollectionReference<Map<String, dynamic>> get _cars =>
       _db.collection('cars');
 
+  // Mengambil seluruh data mobil secara real-time.
   Stream<QuerySnapshot<Map<String, dynamic>>> watchCars() {
-    // Jangan memakai orderBy di sini agar dokumen lama yang belum memiliki
-    // field createdAt tetap ikut tampil.
     return _cars.snapshots();
   }
 
@@ -21,15 +21,19 @@ class CarService {
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     });
+
     return reference.id;
   }
 
-  Future<void> updateCar(String id, Map<String, dynamic> data) {
+  Future<void> updateCar(
+      String id, Map<String, dynamic> data) {
     return _cars.doc(id).update({
       ...data,
       'updatedAt': FieldValue.serverTimestamp(),
     });
   }
 
-  Future<void> deleteCar(String id) => _cars.doc(id).delete();
+  Future<void> deleteCar(String id) {
+    return _cars.doc(id).delete();
+  }
 }

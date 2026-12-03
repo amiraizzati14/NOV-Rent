@@ -508,6 +508,9 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
             final String userName = user['name']?.toString() ?? 'Pengguna';
             final String userPhone =
                 user['phone']?.toString() ?? '+62 812-3456-7890';
+            final String verificationStatus =
+                (user['verificationStatus'] as String?)?.toLowerCase() ??
+                    'unverified';
 
             // Hitung kalkulasi harga
             final int unitTotal = pricePerDay * _rentalDays;
@@ -818,34 +821,8 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF0F5FF),
-                            borderRadius: BorderRadius.circular(10),
-                            border:
-                            Border.all(color: const Color(0xFFD6E4FF)),
-                          ),
-                          child: const Row(
-                            children: [
-                              Icon(Icons.verified_user_rounded,
-                                  color: primaryBlue, size: 18),
-                              SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'KTP & SIM A Terverifikasi',
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: primaryBlue),
-                                ),
-                              ),
-                              Icon(Icons.check_circle,
-                                  color: primaryBlue, size: 18),
-                            ],
-                          ),
-                        ),
+                        if (!widget.withDriver || verificationStatus == 'verified')
+                          _buildVerificationBadge(verificationStatus),
                       ],
                     ),
                   ),
@@ -1441,6 +1418,79 @@ class _RingkasanPesananScreenState extends State<RingkasanPesananScreen> {
           },
         );
       },
+    );
+  }
+
+  Widget _buildVerificationBadge(String verificationStatus) {
+    final isVerified = verificationStatus == 'verified';
+    final isPending = verificationStatus == 'pending';
+    final isRejected = verificationStatus == 'rejected';
+
+    final Color bg = isVerified
+        ? const Color(0xFFF0F5FF)
+        : isPending
+        ? AppColors.warningLight
+        : isRejected
+        ? AppColors.dangerLight
+        : const Color(0xFFF5F7FA);
+    final Color border = isVerified
+        ? const Color(0xFFD6E4FF)
+        : isPending
+        ? AppColors.warning.withValues(alpha: 0.25)
+        : isRejected
+        ? AppColors.danger.withValues(alpha: 0.25)
+        : const Color(0xFFE2E8F0);
+    final Color fg = isVerified
+        ? primaryBlue
+        : isPending
+        ? AppColors.warning
+        : isRejected
+        ? AppColors.danger
+        : const Color(0xFF4A5568);
+    final IconData leadingIcon = isVerified
+        ? Icons.verified_user_rounded
+        : isPending
+        ? Icons.hourglass_top_rounded
+        : isRejected
+        ? Icons.error_outline_rounded
+        : Icons.badge_outlined;
+    final IconData trailingIcon = isVerified
+        ? Icons.check_circle
+        : isPending
+        ? Icons.schedule_rounded
+        : Icons.arrow_forward_ios_rounded;
+    final String label = isVerified
+        ? 'KTP & SIM A Terverifikasi'
+        : isPending
+        ? 'Verifikasi KTP & SIM A Sedang Ditinjau'
+        : isRejected
+        ? 'Unggah Ulang KTP & SIM A di Pembayaran'
+        : 'Verifikasi KTP & SIM A di Tahap Pembayaran';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        children: [
+          Icon(leadingIcon, color: fg, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: fg,
+              ),
+            ),
+          ),
+          Icon(trailingIcon, color: fg, size: isVerified || isPending ? 18 : 13),
+        ],
+      ),
     );
   }
 

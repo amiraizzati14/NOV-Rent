@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:go_router/go_router.dart';
 import '../../services/cloudinary_service.dart';
 import '../../utils/app_constants.dart';
+import '../../widgets/identify_verification_section.dart';
 
 class KonfirmasiPembayaranScreen extends StatefulWidget {
   final Map<String, dynamic> data;
@@ -31,12 +33,43 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
   XFile? _proofFile;
   Uint8List? _proofBytes;
 
+  XFile? _ktpFile;
+  Uint8List? _ktpBytes;
+  XFile? _simFile;
+  Uint8List? _simBytes;
+  String _verificationStatus = 'unverified';
+  String? _existingKtpUrl;
+  String? _existingSimUrl;
+  bool _loadingVerification = false;
+  bool _agreedVerification = false;
+
   late String _orderNumber;
   bool _isSubmitting = false;
+  String _submitStatusText = '';
 
   // Countdown Timer 24 Jam
   late int _remainingSeconds;
   Timer? _timer;
+
+  bool get _withDriver => widget.data['withDriver'] == true;
+  bool get _requiresIdentityVerification => !_withDriver;
+
+  bool get _hasKtp =>
+      _ktpFile != null ||
+          ((_verificationStatus == 'verified' || _verificationStatus == 'pending') &&
+              (_existingKtpUrl?.isNotEmpty ?? false));
+
+  bool get _hasSim =>
+      _simFile != null ||
+          ((_verificationStatus == 'verified' || _verificationStatus == 'pending') &&
+              (_existingSimUrl?.isNotEmpty ?? false));
+
+  bool get _isVerificationComplete =>
+      !_requiresIdentityVerification ||
+          (!_loadingVerification && _hasKtp && _hasSim && _agreedVerification);
+
+  bool get _canSubmit =>
+      !_isSubmitting && _proofFile != null && _isVerificationComplete;
 
   @override
   void initState() {
@@ -50,6 +83,53 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
     // 23 jam 59 menit 59 detik
     _remainingSeconds = 24 * 3600 - 1;
     _startTimer();
+    _loadUserVerification();
+  }
+
+  Future<void> _loadUserVerification() async {
+    if (!_requiresIdentityVerification) return;
+    if (Firebase.apps.isEmpty) return;
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser == null) return;
+
+    setState(() => _loadingVerification = true);
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(currentUser.uid)
+          .get();
+      final data = doc.data();
+      if (!mounted || data == null) return;
+      final status = (data['verificationStatus'] as String?)?.toLowerCase().trim() ?? 'unverified';
+      final ktpUrl = data['ktpUrl']?.toString().trim();
+      final simUrl = data['simUrl']?.toString().trim();
+      setState(() {
+        _verificationStatus = status.isEmpty ? 'unverified' : status;
+        _existingKtpUrl = (ktpUrl != null && ktpUrl.isNotEmpty) ? ktpUrl : null;
+        _existingSimUrl = (simUrl != null && simUrl.isNotEmpty) ? simUrl : null;
+        if (_verificationStatus == 'verified' &&
+            _existingKtpUrl != null &&
+            _existingSimUrl != null) {
+          _agreedVerification = true;
+        }
+      });
+    } catch (_) {
+      // Biarkan form unggah tetap tersedia jika gagal membaca status awal.
+    } finally {
+      if (mounted) setState(() => _loadingVerification = false);
+    }
+  }
+
+  void _onVerificationDocPicked(String key, XFile file, Uint8List bytes) {
+    setState(() {
+      if (key == 'ktp') {
+        _ktpFile = file;
+        _ktpBytes = bytes;
+      } else if (key == 'sim') {
+        _simFile = file;
+        _simBytes = bytes;
+      }
+    });
   }
 
   void _startTimer() {
@@ -143,11 +223,20 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
       );
       return;
     }
+    if (_requiresIdentityVerification && !_isVerificationComplete) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Harap lengkapi foto e-KTP, SIM A, dan setujui pernyataan verifikasi.')),
+      );
+      return;
+    }
 
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser == null) return;
 
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _submitStatusText = 'Mengunggah bukti pembayaran...';
+    });
 
     try {
       // 1. Upload bukti transfer ke Cloudinary
@@ -155,6 +244,40 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
         file: _proofFile!,
         folder: 'payments/${currentUser.uid}',
       );
+
+      String? ktpUrl;
+      String? simUrl;
+      bool updatedIdentityDocs = false;
+
+      if (_requiresIdentityVerification) {
+        if (_ktpFile != null) {
+          if (mounted) setState(() => _submitStatusText = 'Mengunggah foto e-KTP...');
+          ktpUrl = await CloudinaryService.uploadImage(
+            file: _ktpFile!,
+            folder: 'verifications/${currentUser.uid}',
+          );
+          updatedIdentityDocs = true;
+        } else {
+          ktpUrl = _existingKtpUrl;
+        }
+
+        if (_simFile != null) {
+          if (mounted) setState(() => _submitStatusText = 'Mengunggah foto SIM A...');
+          simUrl = await CloudinaryService.uploadImage(
+            file: _simFile!,
+            folder: 'verifications/${currentUser.uid}',
+          );
+          updatedIdentityDocs = true;
+        } else {
+          simUrl = _existingSimUrl;
+        }
+
+        if (ktpUrl == null || ktpUrl.isEmpty || simUrl == null || simUrl.isEmpty) {
+          throw StateError('Dokumen e-KTP dan SIM A wajib dilengkapi.');
+        }
+      }
+
+      if (mounted) setState(() => _submitStatusText = 'Menyimpan pesanan...');
 
       final carId = widget.data['carId']?.toString() ?? '';
       final startDate = widget.data['startDate'] as DateTime;
@@ -175,6 +298,10 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
       final db = FirebaseFirestore.instance;
       final orderRef = db.collection('orders').doc();
       final paymentRef = db.collection('payments').doc();
+      final shouldMarkUserPending = _requiresIdentityVerification &&
+          (updatedIdentityDocs ||
+              (_verificationStatus != 'verified' &&
+                  _verificationStatus != 'pending'));
       // Cari kandidat sopir sebelum transaksi.
       final availableDrivers = withDriver
           ? await db.collection('drivers')
@@ -231,6 +358,9 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
           'paymentStatus': 'menunggu_pembayaran',
           'paymentMethod': widget.data['paymentMethod']?.toString() ?? '',
           'paymentBank': widget.data['paymentBank']?.toString() ?? bankName,
+          'paymentProofUrl': proofUrl,
+          if (ktpUrl != null) 'ktpUrl': ktpUrl,
+          if (simUrl != null) 'simUrl': simUrl,
           'rentalDays': rentalDays,
           'unitPricePerDay': unitPrice,
           'insuranceFee': insuranceFee,
@@ -249,6 +379,18 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
           'created_at': FieldValue.serverTimestamp(),
           'updated_at': FieldValue.serverTimestamp(),
         });
+        if (shouldMarkUserPending) {
+          transaction.set(
+            db.collection('users').doc(currentUser.uid),
+            {
+              'ktpUrl': ktpUrl,
+              'simUrl': simUrl,
+              'verificationStatus': 'pending',
+              'verificationSubmittedAt': FieldValue.serverTimestamp(),
+            },
+            SetOptions(merge: true),
+          );
+        }
         void addNotification(String event, String title, String message, String type) {
           transaction.set(db.collection('notifications').doc('${orderRef.id}_$event'), {
             'userId': currentUser.uid,
@@ -264,6 +406,10 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
             'Pesanan $_orderNumber berhasil dibuat.', 'order_received');
         addNotification('proof', 'Bukti pembayaran diterima',
             'Bukti pembayaran pesanan $_orderNumber sedang diperiksa admin.', 'order');
+        if (shouldMarkUserPending) {
+          addNotification('verification', 'Dokumen identitas diterima',
+              'e-KTP & SIM A untuk pesanan $_orderNumber sedang diperiksa admin.', 'order');
+        }
         if (driverId != null) {
           addNotification('driver', 'Sopir telah ditentukan',
               'Sopir ${driverSnapshot?['name'] ?? ''} telah ditetapkan untuk pesanan $_orderNumber.', 'driver');
@@ -311,10 +457,12 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
                           color: darkText, height: 1.25),
                     ),
                     const SizedBox(height: 10),
-                    const Text(
-                      'Bukti pembayaran berhasil dikirim. Pesananmu sedang menunggu verifikasi admin.',
+                    Text(
+                      shouldMarkUserPending
+                          ? 'Bukti pembayaran serta foto e-KTP dan SIM A berhasil dikirim. Pesananmu sedang menunggu verifikasi admin.'
+                          : 'Bukti pembayaran berhasil dikirim. Pesananmu sedang menunggu verifikasi admin.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: mutedText, height: 1.55),
+                      style: const TextStyle(fontSize: 13, color: mutedText, height: 1.55),
                     ),
                     const SizedBox(height: 22),
                     Container(
@@ -418,8 +566,43 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
         );
       }
     } finally {
-      if (mounted) setState(() => _isSubmitting = false);
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+          _submitStatusText = '';
+        });
+      }
     }
+  }
+
+  String _bottomHelperText() {
+    if (_isSubmitting) {
+      return _submitStatusText.isNotEmpty
+          ? _submitStatusText
+          : 'Mengirim data...';
+    }
+    if (_requiresIdentityVerification) {
+      if (_loadingVerification) {
+        return 'Memeriksa status verifikasi dokumen...';
+      }
+      if (_proofFile == null && (!_hasKtp || !_hasSim || !_agreedVerification)) {
+        return 'Lengkapi bukti transfer, foto e-KTP, SIM A, dan pernyataan untuk mengirim';
+      }
+      if (_proofFile == null) {
+        return 'Unggah foto bukti transfer untuk mengirim pembayaran';
+      }
+      if (!_hasKtp || !_hasSim) {
+        return 'Lengkapi foto e-KTP dan SIM A di bagian bawah untuk mengirim';
+      }
+      if (!_agreedVerification) {
+        return 'Centang pernyataan kepemilikan e-KTP & SIM A untuk mengirim';
+      }
+      return 'Bukti transfer dan dokumen identitas lengkap. Siap dikirim.';
+    }
+    if (_proofFile == null) {
+      return 'Unggah foto bukti transfer untuk mengirim pembayaran';
+    }
+    return 'Bukti transfer lengkap. Siap dikirim.';
   }
 
   @override
@@ -962,6 +1145,43 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
               ],
             ),
           ),
+
+          if (!withDriver) ...[
+            const SizedBox(height: 18),
+
+            // ===============================
+            // SECTION 4: VERIFIKASI IDENTITAS (e-KTP & SIM A)
+            // ===============================
+            const Row(
+              children: [
+                Text(
+                  'Verifikasi Identitas (KTP & SIM A)',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: darkText,
+                  ),
+                ),
+                SizedBox(width: 5),
+                Icon(Icons.circle, size: 6, color: Colors.red),
+              ],
+            ),
+            const SizedBox(height: 10),
+            IdentityVerificationSection(
+              ktpBytes: _ktpBytes,
+              simBytes: _simBytes,
+              existingKtpUrl: _existingKtpUrl,
+              existingSimUrl: _existingSimUrl,
+              agreed: _agreedVerification,
+              busy: _isSubmitting,
+              verificationStatus: _verificationStatus,
+              isLoadingStatus: _loadingVerification,
+              onDocumentPicked: _onVerificationDocPicked,
+              onAgreedChanged: (value) =>
+                  setState(() => _agreedVerification = value),
+            ),
+            const SizedBox(height: 16),
+          ],
         ],
       ),
       bottomNavigationBar: Container(
@@ -990,7 +1210,7 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
                   SizedBox(
                     height: 44,
                     child: ElevatedButton(
-                      onPressed: _proofFile == null || _isSubmitting
+                      onPressed: !_canSubmit
                           ? null
                           : () => _submitPayment(
                         bankName: targetBankName,
@@ -1024,13 +1244,22 @@ class _KonfirmasiPembayaranScreenState extends State<KonfirmasiPembayaranScreen>
                 ],
               ),
               const SizedBox(height: 8),
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.lock_outline, size: 12, color: mutedText),
-                  SizedBox(width: 4),
-                  Text(
-                    'Lengkapi bukti transfer dan nama pengirim untuk mengirim',
-                    style: TextStyle(fontSize: 10, color: mutedText),
+                  Icon(
+                    _canSubmit ? Icons.check_circle_outline : Icons.lock_outline,
+                    size: 13,
+                    color: _canSubmit ? const Color(0xFF1E8E3E) : mutedText,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      _bottomHelperText(),
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: _canSubmit ? const Color(0xFF137333) : mutedText,
+                      ),
+                    ),
                   ),
                 ],
               ),

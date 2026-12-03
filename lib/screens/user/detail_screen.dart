@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'verification_screen.dart';
 import 'package:go_router/go_router.dart';
 
 class DetailScreen extends StatelessWidget {
@@ -416,23 +415,23 @@ class DetailScreen extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: imageUrl.isNotEmpty
           ? Image.network(
-              imageUrl,
-              fit: BoxFit.cover,
-              loadingBuilder: (context, child, progress) {
-                if (progress == null) {
-                  return child;
-                }
+        imageUrl,
+        fit: BoxFit.cover,
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) {
+            return child;
+          }
 
-                return const Center(
-                  child: CircularProgressIndicator(
-                    color: primaryColor,
-                  ),
-                );
-              },
-              errorBuilder: (context, error, stackTrace) {
-                return _imagePlaceholder();
-              },
-            )
+          return const Center(
+            child: CircularProgressIndicator(
+              color: primaryColor,
+            ),
+          );
+        },
+        errorBuilder: (context, error, stackTrace) {
+          return _imagePlaceholder();
+        },
+      )
           : _imagePlaceholder(),
     );
   }
@@ -507,10 +506,10 @@ class DetailScreen extends StatelessWidget {
   }
 
   Future<void> _toggleFavorite(
-    BuildContext context,
-    Map<String, dynamic> carData,
-    bool isFavorite,
-  ) async {
+      BuildContext context,
+      Map<String, dynamic> carData,
+      bool isFavorite,
+      ) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -531,7 +530,7 @@ class DetailScreen extends StatelessWidget {
       } else {
         final imageUrl = carData['imageUrl']?.toString() ??
             (carData['imageUrls'] is List &&
-                    (carData['imageUrls'] as List).isNotEmpty
+                (carData['imageUrls'] as List).isNotEmpty
                 ? (carData['imageUrls'] as List).first.toString()
                 : '');
 
@@ -593,7 +592,7 @@ class DetailScreen extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12,
                 color:
-                    available ? Colors.green.shade800 : Colors.orange.shade800,
+                available ? Colors.green.shade800 : Colors.orange.shade800,
                 fontWeight: FontWeight.w500,
               ),
             ),
@@ -723,9 +722,9 @@ class DetailScreen extends StatelessWidget {
 
   // RENTAL TERMS
   Widget _termCard(
-    IconData icon,
-    String text,
-  ) {
+      IconData icon,
+      String text,
+      ) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -757,10 +756,10 @@ class DetailScreen extends StatelessWidget {
 
   // BOTTOM PRICE
   Widget _buildBottomPrice(
-    BuildContext context,
-    int pricePerDay,
-    bool available,
-  ) {
+      BuildContext context,
+      int pricePerDay,
+      bool available,
+      ) {
     return Container(
       padding: const EdgeInsets.fromLTRB(
         18,
@@ -875,33 +874,7 @@ class DetailScreen extends StatelessWidget {
     }
 
     if (service == 'lepas_kunci') {
-      try {
-        final userDoc = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
-        final userData = userDoc.data();
-        final verificationStatus = (userData?['verificationStatus'] as String?)?.toLowerCase() ?? 'unverified';
-
-        if (!context.mounted) return;
-
-        if (verificationStatus == 'verified') {
-          context.push('/ringkasan-pesanan/$carId');
-        } else if (verificationStatus == 'pending') {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Dokumen verifikasi kamu sedang ditinjau admin. Harap tunggu persetujuan sebelum memesan lepas kunci.'),
-              backgroundColor: Colors.orange,
-            ),
-          );
-        } else {
-          await Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => VerificationScreen(carId: carId),
-          ));
-        }
-      } catch (e) {
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal memeriksa status verifikasi: $e')),
-        );
-      }
+      context.push('/ringkasan-pesanan/$carId');
     } else {
       context.push('/ringkasan-pesanan/$carId?withDriver=true');
     }
@@ -909,9 +882,9 @@ class DetailScreen extends StatelessWidget {
 
   // ERROR VIEW
   Widget _errorView(
-    BuildContext context,
-    String message,
-  ) {
+      BuildContext context,
+      String message,
+      ) {
     return Scaffold(
       backgroundColor: backgroundColor,
       appBar: AppBar(
@@ -1045,24 +1018,24 @@ class _PilihLayananSheetState extends State<PilihLayananSheet> {
               const SizedBox(width: 12),
               Expanded(
                   child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title,
-                      style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF252830))),
-                  const SizedBox(height: 5),
-                  Text(description,
-                      style: const TextStyle(fontSize: 12, color: _muted)),
-                  const SizedBox(height: 12),
-                  Text(price,
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: selected ? _blue : _muted)),
-                ],
-              )),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF252830))),
+                      const SizedBox(height: 5),
+                      Text(description,
+                          style: const TextStyle(fontSize: 12, color: _muted)),
+                      const SizedBox(height: 12),
+                      Text(price,
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: selected ? _blue : _muted)),
+                    ],
+                  )),
             ]),
           ),
         ),
@@ -1074,7 +1047,7 @@ class _PilihLayananSheetState extends State<PilihLayananSheet> {
   Widget build(BuildContext context) {
     return Container(
       constraints:
-          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .9),
+      BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .9),
       decoration: const BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
