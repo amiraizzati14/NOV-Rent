@@ -806,6 +806,86 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ==========================================
+  // MOBIL POPULER DARI FIRESTORE
+  // ==========================================
+
+  Widget _buildPopularSection() {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _db
+          .collection('cars')
+          .where('isPopular', isEqualTo: true)
+          .limit(4)
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const SizedBox.shrink();
+        }
+        if (!snapshot.hasData) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Center(
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          );
+        }
+
+        final popularCars = snapshot.data!.docs;
+        if (popularCars.isEmpty) return const SizedBox.shrink();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Mobil Populer',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: dark,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Pilihan mobil untuk perjalananmu',
+              style: TextStyle(
+                fontSize: 11,
+                color: Color(0xFF858B96),
+              ),
+            ),
+            const SizedBox(height: 12),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cardWidth = constraints.maxWidth < 320
+                    ? constraints.maxWidth
+                    : (constraints.maxWidth * .78)
+                    .clamp(250.0, 340.0)
+                    .toDouble();
+                return SizedBox(
+                  height: 330,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: popularCars.length,
+                    separatorBuilder: (_, __) =>
+                    const SizedBox(width: 13),
+                    itemBuilder: (context, index) => SizedBox(
+                      width: cardWidth,
+                      child: _carCard(
+                        popularCars[index],
+                        popular: true,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 18),
+          ],
+        );
+      },
+    );
+  }
+
+  // ==========================================
   // HASIL KATALOG
   // ==========================================
 
@@ -831,87 +911,12 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
 
-    // Ambil mobil yang ditandai populer.
-    final popularCars = _cars.where((car) {
-      final isPop = car.data()['isPopular'];
-
-      return isPop == true ||
-          isPop?.toString().toLowerCase() == 'true';
-    }).toList();
-
-    // Jika mobil populer kurang dari 4,
-    // lengkapi menggunakan mobil tersedia lainnya.
-    final popular = [
-      ...popularCars,
-      ...sorted.where(
-            (car) => !popularCars.any(
-              (item) => item.id == car.id,
-        ),
-      ),
-    ].take(4).toList();
-
     // Keseluruhan tetap menampilkan semua mobil.
     final catalog = sorted;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // =====================================
-        // MOBIL POPULER - CAROUSEL
-        // =====================================
-
-        if (popular.isNotEmpty) ...[
-          const Text(
-            'Mobil Populer',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-              color: dark,
-            ),
-          ),
-
-          const SizedBox(height: 4),
-
-          const Text(
-            'Pilihan mobil untuk perjalananmu',
-            style: TextStyle(
-              fontSize: 11,
-              color: Color(0xFF858B96),
-            ),
-          ),
-
-          const SizedBox(height: 12),
-
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final cardWidth = width < 320
-                  ? width
-                  : (width * 0.78).clamp(250.0, 340.0).toDouble();
-              return SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var index = 0; index < popular.length; index++) ...[
-                        if (index > 0) const SizedBox(width: 13),
-                        SizedBox(
-                          width: cardWidth,
-                          child: _carCard(popular[index], popular: true),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-
-          const SizedBox(height: 18),
-        ],
-
         // =====================================
         // KESELURUHAN MOBIL
         // =====================================
@@ -1223,6 +1228,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    _buildPopularSection(),
                     if (_isLoading)
                       const Padding(
                         padding: EdgeInsets.all(30),

@@ -10,9 +10,18 @@ class CarService {
   CollectionReference<Map<String, dynamic>> get _cars =>
       _db.collection('cars');
 
-  // Mengambil seluruh data mobil secara real-time.
+  // Semua mobil
   Stream<QuerySnapshot<Map<String, dynamic>>> watchCars() {
     return _cars.snapshots();
+  }
+
+  // Khusus mobil populer
+  Stream<QuerySnapshot<Map<String, dynamic>>> watchPopularCars() {
+    return _cars
+        .where('isPopular', isEqualTo: true)
+        .where('isAvailable', isEqualTo: true)
+        .limit(4)
+        .snapshots();
   }
 
   Future<String> createCar(Map<String, dynamic> data) async {
